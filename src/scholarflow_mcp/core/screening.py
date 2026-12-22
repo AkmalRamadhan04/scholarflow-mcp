@@ -744,10 +744,19 @@ def run_multi_agent_blinded_screening(
         "human_review_queue": human_review_queue,
         "flow_reconciliation_handoff": {
             "instructions": (
-                "Review and confirm `human_review_queue` with the lead researcher first, then pass the "
-                "finalized `excluded_title_abstract` and `candidates_passing_ta` counts to Stage 1b "
+                "Inspect `human_review_queue` (advisory review list) with the lead researcher first, then pass "
+                "researcher-confirmed `excluded_title_abstract` and `candidates_passing_ta` counts to Stage 1b "
                 "`reconcile_flow_counts(project_dir, counts_override=...)`."
             ),
+            "methods_disclosure_template": (
+                f"Initial title-and-abstract triage used blinded dual-model screening ({coder_a_model} and "
+                f"{coder_b_model}, adjudicated on disagreements by {adjudicator_model}); all provisional "
+                "exclusions and low-confidence records were reviewed by a human researcher prior to final "
+                "PRISMA/SPAR-4-SLR flow accounting, and formal inter-rater reliability was evaluated separately "
+                "using blinded human co-coders."
+            )
+            if mode_norm == "adaption"
+            else "Lexical keyword preview only; all records require full human screening.",
             "provisional_counts_preview": {
                 "excluded_title_abstract": excluded_count,
                 "candidates_passing_ta": included_count,

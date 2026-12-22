@@ -1,6 +1,6 @@
-# Stage 1c Multi-Agent Blinded Triage Benchmark & Methodological Safeguards (`v0.2.1`)
+# Stage 1c Multi-Agent Blinded Triage E2E Smoke Test & Methodological Safeguards (`v0.2.1`)
 
-> **Stage 1c (`run_multi_agent_blinded_screening`) — Opt-In Heterogeneous 3-Model Title/Abstract Triage with Mandatory Human Exclusion Sign-Off**
+> **Stage 1c (`run_multi_agent_blinded_screening`) — Opt-In Heterogeneous 3-Model Title/Abstract Triage with Researcher Exclusion Review Queue**
 
 ## 1. Architectural & Methodological Safeguards
 
@@ -22,9 +22,9 @@ Unlike ScholarFlow's **15 deterministic reproducibility tools**, Stage 1c (`run_
 
 ---
 
-## 2. Live E2E Verification (`api.prod.adaptionlabs.ai`, 2026-12-22)
+## 2. Live 4-Record E2E Connectivity & Schema Smoke Test (`api.prod.adaptionlabs.ai`, 2026-12-22)
 
-Evaluated live against `https://api.prod.adaptionlabs.ai/api/v1/chat/completions` on a 4-record bilingual (English + Bahasa Indonesia) urban valuation benchmark (`SLR-01..SLR-04`):
+Evaluated live against `https://api.prod.adaptionlabs.ai/api/v1/chat/completions` on a 4-record bilingual (English + Bahasa Indonesia) connectivity and schema-validation smoke test (`SLR-01..SLR-04`; validates live API transport, JSON parsing, and bilingual taxonomy routing rather than large-corpus sensitivity/specificity):
 
 | Record ID | Language & Study Type | `Coder_A` (`qwen-SEA-LION-v5-397b-a17b-plus`) | `Coder_B` (`deepseek-v4.1-flash-1017`) | Blinded Agreement | Provisional Triage & Human Queue |
 | :--- | :--- | :---: | :---: | :---: | :--- |
