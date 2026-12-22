@@ -38,3 +38,9 @@ Thumbs.db
 .idea/
 ~$*.docx
 ~$*.xlsx
+
+# Environment variables & local secrets
+.env
+.env.*
+!.env.example
+

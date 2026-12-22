@@ -1,8 +1,10 @@
-"""Stage 6: Live Crossref/OpenAlex DOI verification & clean Mendeley/Zotero BibTeX/RIS export."""
+"""Stage 6: Live Crossref/OpenAlex/Semantic Scholar DOI verification & clean Mendeley/Zotero BibTeX/RIS export."""
 
 from __future__ import annotations
 
+import os
 import re
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -13,7 +15,72 @@ import openpyxl
 from scholarflow_mcp.config import ProjectConfig
 from scholarflow_mcp.core.records import normalize_doi
 
-USER_AGENT = "ScholarFlowMCP/0.1.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
+USER_AGENT = "ScholarFlowMCP/0.2.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
+_RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+def _clean_header_value(raw: str | None) -> str:
+    return (raw or "").replace("\r", "").replace("\n", "").strip()
+
+
+def _resolve_mailto(
+    explicit_mailto: str | None,
+    provider_env: str,
+    provider_explicit: str | None = None,
+) -> str:
+    for candidate in (
+        provider_explicit,
+        os.environ.get(provider_env),
+        explicit_mailto,
+        os.environ.get("SCHOLARFLOW_MAILTO"),
+    ):
+        cleaned = _clean_header_value(candidate)
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def _build_user_agent(mailto: str) -> str:
+    if mailto:
+        return f"ScholarFlowMCP/0.2.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; mailto:{mailto})"
+    return USER_AGENT
+
+
+def _get_with_retry(
+    client: httpx.Client,
+    url: str,
+    *,
+    params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    max_retries: int = 1,
+    retry_backoff_seconds: float = 0.25,
+) -> httpx.Response | None:
+    attempts = max(0, max_retries) + 1
+    for attempt in range(attempts):
+        try:
+            resp = client.get(url, params=params, headers=headers)
+        except (httpx.TransportError, httpx.TimeoutException):
+            if attempt >= attempts - 1:
+                return None
+            delay = max(0.0, retry_backoff_seconds) * (attempt + 1)
+            if delay > 0:
+                time.sleep(delay)
+            continue
+
+        if resp.status_code in _RETRYABLE_STATUS_CODES and attempt < attempts - 1:
+            delay = max(0.0, retry_backoff_seconds) * (attempt + 1)
+            ra_raw = resp.headers.get("Retry-After", "").strip()
+            if ra_raw:
+                try:
+                    delay = min(max(float(ra_raw), 0.0), 2.0)
+                except ValueError:
+                    pass
+            if delay > 0:
+                time.sleep(delay)
+            continue
+
+        return resp
+    return None
 
 
 def split_authors_clean(raw_authors: str) -> list[str]:
@@ -42,33 +109,94 @@ def make_citekey(study_code: str, authors: list[str], year: str) -> str:
     return f"{surname_clean}{yr}_{code_clean}" if code_clean else f"{surname_clean}{yr}"
 
 
-def _verify_doi_online(client: httpx.Client, doi: str) -> dict[str, Any]:
-    try:
-        r = client.get(f"https://api.crossref.org/works/{urllib.parse.quote(doi)}")
-        if r.status_code == 200:
+def _verify_doi_online(
+    client: httpx.Client,
+    doi: str,
+    *,
+    mailto: str | None = None,
+    crossref_mailto: str | None = None,
+    openalex_mailto: str | None = None,
+    s2_api_key: str | None = None,
+    max_retries: int = 1,
+    retry_backoff_seconds: float = 0.25,
+) -> dict[str, Any]:
+    doi_clean = normalize_doi(doi) or str(doi).strip()
+    quoted = urllib.parse.quote(doi_clean, safe="/")
+
+    cr_mailto = _resolve_mailto(mailto, "CROSSREF_MAILTO", crossref_mailto)
+    cr_params = {"mailto": cr_mailto} if cr_mailto else None
+    cr_headers = {"User-Agent": _build_user_agent(cr_mailto)} if cr_mailto else None
+    r = _get_with_retry(
+        client,
+        f"https://api.crossref.org/works/{quoted}",
+        params=cr_params,
+        headers=cr_headers,
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff_seconds,
+    )
+    if r is not None and r.status_code == 200:
+        try:
             msg = r.json().get("message", {})
             titles = msg.get("title") or []
             return {
-                "doi": doi,
+                "doi": doi_clean,
                 "verified": True,
                 "provider": "crossref",
-                "remote_title": titles[0] if titles else "",
+                "remote_title": str(titles[0] or "") if titles else "",
             }
-    except Exception:
-        pass
-    try:
-        r2 = client.get(f"https://api.openalex.org/works/https://doi.org/{urllib.parse.quote(doi)}")
-        if r2.status_code == 200:
+        except Exception:
+            pass
+
+    oa_mailto = _resolve_mailto(mailto, "OPENALEX_MAILTO", openalex_mailto)
+    oa_params = {"mailto": oa_mailto} if oa_mailto else None
+    oa_headers = {"User-Agent": _build_user_agent(oa_mailto)} if oa_mailto else None
+    r2 = _get_with_retry(
+        client,
+        f"https://api.openalex.org/works/https://doi.org/{quoted}",
+        params=oa_params,
+        headers=oa_headers,
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff_seconds,
+    )
+    if r2 is not None and r2.status_code == 200:
+        try:
             obj = r2.json()
             return {
-                "doi": doi,
+                "doi": doi_clean,
                 "verified": True,
                 "provider": "openalex",
-                "remote_title": obj.get("title", ""),
+                "remote_title": str(obj.get("title") or ""),
             }
-    except Exception:
-        pass
-    return {"doi": doi, "verified": False, "provider": "none", "remote_title": ""}
+        except Exception:
+            pass
+
+    s2_key = _clean_header_value(
+        s2_api_key if s2_api_key is not None else os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+    )
+    s2_headers: dict[str, str] = {"User-Agent": USER_AGENT}
+    if s2_key:
+        s2_headers["x-api-key"] = s2_key
+    r3 = _get_with_retry(
+        client,
+        f"https://api.semanticscholar.org/graph/v1/paper/DOI:{quoted}",
+        params={"fields": "title,externalIds"},
+        headers=s2_headers,
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff_seconds,
+    )
+    if r3 is not None and r3.status_code == 200:
+        try:
+            obj = r3.json()
+            return {
+                "doi": doi_clean,
+                "verified": True,
+                "provider": "semanticscholar",
+                "remote_title": str(obj.get("title") or ""),
+            }
+        except Exception:
+            pass
+
+    return {"doi": doi_clean, "verified": False, "provider": "none", "remote_title": ""}
 
 
 def verify_and_export_bibliography(
@@ -76,6 +204,7 @@ def verify_and_export_bibliography(
     verify_online: bool = False,
     extra_references: list[dict[str, str]] | None = None,
     timeout_seconds: float = 10.0,
+    mailto: str | None = None,
 ) -> dict[str, Any]:
     """Export clean, validated BibTeX (.bib) and RIS (.ris) files from Extraction_Matrix.xlsx (+ extra refs)."""
     root = Path(project_dir).resolve()
@@ -128,12 +257,24 @@ def verify_and_export_bibliography(
             }
         )
 
+    used_citekeys: set[str] = set()
+    for e in entries:
+        base_key = str(e.get("citekey") or e.get("study_code") or "ref").strip()
+        candidate = base_key
+        if candidate in used_citekeys:
+            suffix = 2
+            while f"{base_key}_{suffix}" in used_citekeys:
+                suffix += 1
+            candidate = f"{base_key}_{suffix}"
+        used_citekeys.add(candidate)
+        e["citekey"] = candidate
+
     doi_results: list[dict[str, Any]] = []
     if verify_online:
         with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=timeout_seconds) as client:
             for e in entries:
                 if e["doi"]:
-                    doi_results.append(_verify_doi_online(client, e["doi"]))
+                    doi_results.append(_verify_doi_online(client, e["doi"], mailto=mailto))
 
     bib_blocks: list[str] = []
     ris_lines: list[str] = []

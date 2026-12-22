@@ -2,21 +2,53 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pymupdf
 import pytest
+
+_REAL_HTTPX_CLIENT = httpx.Client
+
+
+def create_valid_pdf_bytes(text: str = "Synthetic Academic Paper Content") -> bytes:
+    """Create minimal valid 1-page PDF bytes in memory using PyMuPDF."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), text)
+    data = doc.tobytes()
+    doc.close()
+    return data
 
 
 def create_valid_pdf(path: Path, text: str = "Synthetic Academic Paper Content") -> Path:
     """Create a minimal valid 1-page PDF using PyMuPDF."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), text)
-    doc.save(str(path))
-    doc.close()
+    path.write_bytes(create_valid_pdf_bytes(text))
     return path
+
+
+def install_mock_httpx(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> list[httpx.Request]:
+    """Patch httpx.Client with MockTransport while capturing all outbound requests."""
+    captured: list[httpx.Request] = []
+
+    def _wrapped_handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return handler(request)
+
+    transport = httpx.MockTransport(_wrapped_handler)
+
+    def _client_factory(*args: Any, **kwargs: Any) -> httpx.Client:
+        kwargs.pop("transport", None)
+        return _REAL_HTTPX_CLIENT(*args, transport=transport, **kwargs)
+
+    monkeypatch.setattr(httpx, "Client", _client_factory)
+    return captured
 
 
 @pytest.fixture

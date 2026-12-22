@@ -1,4 +1,4 @@
-"""FastMCP server exposing all 14 ScholarFlow tools, 3 resources, and 3 guided prompts."""
+"""FastMCP server exposing all 15 ScholarFlow tools, 3 resources, and 3 guided prompts."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from scholarflow_mcp.core import (
     bibliography,
     coding,
     corpus,
+    discovery,
     records,
     reliability,
     scaffold,
@@ -40,7 +41,7 @@ def _as_json(payload: dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 14 DETERMINISTIC MCP TOOLS
+# 15 DETERMINISTIC MCP TOOLS
 # =============================================================================
 
 
@@ -70,6 +71,36 @@ def init_research_project(
             method_codes=method_codes,
             exclusion_codes=exclusion_codes,
             include_ado_tcm=include_ado_tcm,
+        )
+    )
+
+
+@mcp.tool()
+def search_scholarly_literature(
+    query: str,
+    limit_per_source: int = 10,
+    year_from: int | None = None,
+    use_openalex: bool = True,
+    use_crossref: bool = True,
+    use_scispace: bool | None = None,
+    use_semantic_scholar: bool | None = None,
+    project_dir: str | None = None,
+    export_csv_path: str | None = None,
+    timeout_seconds: float = 15.0,
+) -> str:
+    """Stage 0b: Federated scholarly search across OpenAlex, Crossref, SciSpace v1, & Semantic Scholar with DOI/title dedup and optional SPAR-4-SLR CSV export."""
+    return _as_json(
+        discovery.search_scholarly_literature(
+            query=query,
+            limit_per_source=limit_per_source,
+            year_from=year_from,
+            use_openalex=use_openalex,
+            use_crossref=use_crossref,
+            use_scispace=use_scispace,
+            use_semantic_scholar=use_semantic_scholar,
+            project_dir=project_dir,
+            export_csv_path=export_csv_path,
+            timeout_seconds=timeout_seconds,
         )
     )
 
@@ -109,13 +140,17 @@ def fetch_open_access_pdfs(
     project_dir: str,
     candidates: list[dict[str, str]],
     timeout_seconds: float = 15.0,
+    use_jina_reader: bool | None = None,
+    use_tabstack: bool | None = None,
 ) -> str:
-    """Stage 2a: Legally retrieve OA PDFs via OpenAlex API & citation_pdf_url/OJS metadata (strictly refuses CAPTCHAs; verifies via PyMuPDF)."""
+    """Stage 2a: Legally retrieve OA PDFs via OpenAlex API & citation_pdf_url/OJS metadata (with optional Jina/Tabstack link extraction; strictly refuses CAPTCHAs; verifies via PyMuPDF)."""
     return _as_json(
         acquisition.fetch_open_access_pdfs(
             project_dir=project_dir,
             candidates=candidates,
             timeout_seconds=timeout_seconds,
+            use_jina_reader=use_jina_reader,
+            use_tabstack=use_tabstack,
         )
     )
 
@@ -212,14 +247,16 @@ def verify_and_export_bibliography(
     verify_online: bool = False,
     extra_references: list[dict[str, str]] | None = None,
     timeout_seconds: float = 10.0,
+    mailto: str | None = None,
 ) -> str:
-    """Stage 6: Optionally verify DOIs via Crossref/OpenAlex and export clean Mendeley/Zotero .bib and .ris files with properly split AU lines."""
+    """Stage 6: Optionally verify DOIs via Crossref/OpenAlex/Semantic Scholar and export clean Mendeley/Zotero .bib and .ris files with properly split AU lines."""
     return _as_json(
         bibliography.verify_and_export_bibliography(
             project_dir=project_dir,
             verify_online=verify_online,
             extra_references=extra_references,
             timeout_seconds=timeout_seconds,
+            mailto=mailto,
         )
     )
 

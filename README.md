@@ -9,7 +9,7 @@
 
 > **Bahasa Indonesia?** Read [README.id.md](README.id.md).
 
-**ScholarFlow MCP** bridges the gap between prompt-driven AI research assistants and **journal-ready, audit-grade academic reproducibility**. Built with the official Python MCP SDK (`FastMCP`) and bundled with a portable Agent Skill (`skills/scholarflow/SKILL.md`), it gives AI agents (Antigravity, Claude Desktop/Code, Cursor) **14 deterministic tools** that keep your physical PDFs, screening logs, closed-taxonomy coding matrices, blinded human inter-rater reliability worksheets, BibTeX/RIS files, 300 DPI figures, and Word/Markdown manuscripts **100% synchronized**.
+**ScholarFlow MCP** bridges the gap between prompt-driven AI research assistants and **journal-ready, audit-grade academic reproducibility**. Built with the official Python MCP SDK (`FastMCP`) and bundled with a portable Agent Skill (`skills/scholarflow/SKILL.md`), it gives AI agents (Antigravity, Claude Desktop/Code, Cursor) **15 deterministic tools** that keep your federated literature discovery, physical PDFs, screening logs, closed-taxonomy coding matrices, blinded human inter-rater reliability worksheets, BibTeX/RIS files, 300 DPI figures, and Word/Markdown manuscripts **100% synchronized**.
 
 ---
 
@@ -109,11 +109,12 @@ Add the exact same `scholarflow` server block to:
 
 ## Complete Tool, Resource & Prompt Reference
 
-### 14 Deterministic MCP Tools
+### 15 Deterministic MCP Tools
 
 | Stage | Tool Name | Purpose |
 | :---: | :--- | :--- |
 | **0** | `init_research_project` | Scaffold reproducible workspace (`EN` or `ID` preset), `scholarflow.yaml`, Excel workbooks & protocol DOCX |
+| **0b** | `search_scholarly_literature` | Federated scholarly search across **OpenAlex**, **Crossref**, **SciSpace v1**, & **Semantic Scholar** with DOI/title dedup & CSV export |
 | **1** | `ingest_and_deduplicate_exports` | Parse Scopus, OpenAlex, Crossref, SciELO, GS/PoP CSV, `.ris`, & `.bib` across 5 pathways with DOI/title dedup |
 | **1** | `reconcile_flow_counts` | Enforce exact 5-pathway SPAR-4-SLR / PRISMA 2020 flow arithmetic equations |
 | **2** | `fetch_open_access_pdfs` | Legal OA PDF retriever (OpenAlex + `citation_pdf_url`/OJS) with strict CAPTCHA refusal & PyMuPDF validation |
@@ -172,6 +173,6 @@ Released under the [MIT License](LICENSE).
   title   = {ScholarFlow MCP: Unified Academic Research and Reproducible SLR MCP Server},
   year    = {2026},
   url     = {https://github.com/AkmalRamadhan04/scholarflow-mcp},
-  version = {0.1.0}
+  version = {0.2.0}
 }
 ```

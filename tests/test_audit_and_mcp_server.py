@@ -183,12 +183,13 @@ def test_fastmcp_server_registration_and_tool_call(tmp_path: Path) -> None:
     resources = asyncio.run(mcp.list_resources())
     prompts = asyncio.run(mcp.list_prompts())
 
-    assert len(tools) == 14
+    assert len(tools) == 15
     assert len(resources) == 3
     assert len(prompts) == 3
 
     tool_names = {t.name for t in tools}
     assert "init_research_project" in tool_names
+    assert "search_scholarly_literature" in tool_names
     assert "export_blinded_coder_workbook" in tool_names
     assert "compute_interrater_reliability" in tool_names
     assert "run_four_way_integrity_audit" in tool_names

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import urllib.parse
 from pathlib import Path
@@ -25,6 +26,25 @@ CAPTCHA_MARKERS = (
 )
 
 USER_AGENT = "ScholarFlowMCP/0.1.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
+DEFAULT_JINA_READER_BASE_URL = "https://r.jina.ai"
+DEFAULT_TABSTACK_BASE_URL = "https://api.tabstack.ai/v1"
+_NON_BYPASSABLE_HTTP_STATUSES = {401, 403, 429}
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _clean_secret(raw: str | None) -> str:
+    return (raw or "").replace("\r", "").replace("\n", "").strip()
+
+
+def contains_captcha_marker(text: str, headers: httpx.Headers | None = None) -> bool:
+    """Return True if text or Cloudflare headers indicate a CAPTCHA or bot-challenge gate."""
+    if headers is not None and headers.get("cf-mitigated", "").strip().lower() == "challenge":
+        return True
+    low = (text or "").lower()
+    return any(marker in low for marker in CAPTCHA_MARKERS)
 
 
 def build_safe_filename(record_id: str, authors: str, year: str, title: str) -> str:
@@ -53,8 +73,7 @@ def to_clickable_url(doi: str | None, url: str | None) -> str:
 
 def extract_pdf_url_from_html(html_text: str, base_url: str) -> tuple[str | None, bool]:
     """Extract an open-access PDF link from publisher HTML; returns (url, blocked_by_captcha)."""
-    low = html_text.lower()
-    if any(marker in low for marker in CAPTCHA_MARKERS):
+    if contains_captcha_marker(html_text):
         return None, True
 
     # 1. Google Scholar / OJS / DSpace / EPrints standard citation_pdf_url meta tag
@@ -70,6 +89,123 @@ def extract_pdf_url_from_html(html_text: str, base_url: str) -> tuple[str | None
     return None, False
 
 
+def extract_pdf_url_from_markdown(markdown_text: str, base_url: str) -> tuple[str | None, bool]:
+    """Extract an open-access PDF link from Markdown/HTML; returns (url, blocked_by_captcha)."""
+    if contains_captcha_marker(markdown_text):
+        return None, True
+
+    html_url, html_blocked = extract_pdf_url_from_html(markdown_text, base_url)
+    if html_blocked:
+        return None, True
+    if html_url:
+        return html_url, False
+
+    href_pdf_pat = re.compile(r"(?:\.pdf(?:$|[?#])|/article/download/|/pdf/|download=1)", re.IGNORECASE)
+    text_pdf_pat = re.compile(r"(?:\bpdf\b|download\s+pdf|full[\s-]*text)", re.IGNORECASE)
+    text_candidates: list[str] = []
+
+    for m in re.finditer(r"\[([^\]]*)\]\(([^)\s]+)(?:\s+[\"'][^\"']*[\"'])?\)", markdown_text):
+        link_text = m.group(1).strip()
+        href = m.group(2).strip()
+        if not href or href.startswith(("#", "mailto:", "javascript:")):
+            continue
+        normalized = urllib.parse.urljoin(base_url, href.replace("&amp;", "&"))
+        if href_pdf_pat.search(href):
+            return normalized, False
+        if text_pdf_pat.search(link_text):
+            text_candidates.append(normalized)
+
+    if text_candidates:
+        return text_candidates[0], False
+
+    bare_pat = re.compile(r"https?://[^\s\)\]>\"']+", re.IGNORECASE)
+    for m in bare_pat.finditer(markdown_text):
+        raw_url = m.group(0).rstrip(".,;:")
+        if re.search(r"(?:\.pdf(?:$|[?#])|/article/download/)", raw_url, re.IGNORECASE):
+            return raw_url, False
+
+    return None, False
+
+
+def _resolve_pdf_via_jina(
+    client: httpx.Client,
+    landing_url: str,
+    api_key: str,
+    base_url: str,
+) -> tuple[str | None, bool, str | None]:
+    target = f"{base_url.rstrip('/')}/{landing_url}"
+    req_headers: dict[str, str] = {
+        "Accept": "text/markdown, text/plain;q=0.9, */*;q=0.8",
+        "X-Return-Format": "markdown",
+    }
+    if api_key:
+        req_headers["Authorization"] = f"Bearer {api_key}"
+    try:
+        resp = client.get(target, headers=req_headers)
+    except Exception as exc:
+        return None, False, f"network_error: {type(exc).__name__}"
+
+    if contains_captcha_marker(resp.text, resp.headers):
+        return None, True, "blocked_by_captcha_or_bot_gate"
+    if resp.status_code >= 400:
+        return None, False, f"jina_http_{resp.status_code}"
+
+    pdf_url, blocked = extract_pdf_url_from_markdown(resp.text, landing_url)
+    if blocked:
+        return None, True, "blocked_by_captcha_or_bot_gate"
+    if pdf_url:
+        return pdf_url, False, None
+    return None, False, "jina_no_pdf_link"
+
+
+def _resolve_pdf_via_tabstack(
+    client: httpx.Client,
+    landing_url: str,
+    api_key: str,
+    base_url: str,
+) -> tuple[str | None, bool, str | None]:
+    if not api_key:
+        return None, False, None
+    endpoint = f"{base_url.rstrip('/')}/extract/markdown"
+    req_headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {"url": landing_url, "content": "full", "effort": "standard"}
+    try:
+        resp = client.post(endpoint, json=payload, headers=req_headers)
+    except Exception as exc:
+        return None, False, f"network_error: {type(exc).__name__}"
+
+    if contains_captcha_marker(resp.text, resp.headers):
+        return None, True, "blocked_by_captcha_or_bot_gate"
+    if resp.status_code >= 400:
+        return None, False, f"tabstack_http_{resp.status_code}"
+
+    try:
+        data = resp.json()
+    except Exception as exc:
+        return None, False, f"tabstack_parse_error: {type(exc).__name__}"
+    if not isinstance(data, dict):
+        return None, False, "tabstack_invalid_response"
+
+    inner = data.get("data") if isinstance(data.get("data"), dict) else {}
+    md = str(
+        data.get("content")
+        or data.get("markdown")
+        or inner.get("content")
+        or inner.get("markdown")
+        or ""
+    )
+    resolved_base = str(data.get("url") or inner.get("url") or landing_url)
+    pdf_url, blocked = extract_pdf_url_from_markdown(md, resolved_base)
+    if blocked:
+        return None, True, "blocked_by_captcha_or_bot_gate"
+    if pdf_url:
+        return pdf_url, False, None
+    return None, False, "tabstack_no_pdf_link"
+
+
 def _is_valid_pdf_bytes(data: bytes) -> bool:
     if not data or not data[:8].startswith(b"%PDF"):
         return False
@@ -82,12 +218,19 @@ def _is_valid_pdf_bytes(data: bytes) -> bool:
         return False
 
 
+def _is_textual_response(resp: httpx.Response) -> bool:
+    ctype = resp.headers.get("content-type", "").lower()
+    return "html" in ctype or "text" in ctype or "json" in ctype or not ctype
+
+
 def fetch_open_access_pdfs(
     project_dir: str,
     candidates: list[dict[str, str]],
     timeout_seconds: float = 15.0,
+    use_jina_reader: bool | None = None,
+    use_tabstack: bool | None = None,
 ) -> dict[str, Any]:
-    """Attempt legal OA PDF retrieval via OpenAlex API and HTML citation_pdf_url discovery.
+    """Attempt legal OA PDF retrieval via OpenAlex API, HTML citation_pdf_url, and optional Jina/Tabstack link extraction.
 
     Strictly refuses/skips CAPTCHA or bot-gated pages and verifies every downloaded PDF with PyMuPDF.
     """
@@ -95,6 +238,26 @@ def fetch_open_access_pdfs(
     cfg = ProjectConfig.load(root)
     stage_dir = cfg.resolve_path(root, "unclassified_dir")
     stage_dir.mkdir(parents=True, exist_ok=True)
+
+    jina_api_key = _clean_secret(os.environ.get("JINA_API_KEY"))
+    jina_base_url = (
+        os.environ.get("JINA_READER_BASE_URL", DEFAULT_JINA_READER_BASE_URL).strip()
+        or DEFAULT_JINA_READER_BASE_URL
+    )
+    jina_enabled = (
+        use_jina_reader
+        if use_jina_reader is not None
+        else (bool(jina_api_key) or _env_flag("SCHOLARFLOW_ENABLE_JINA_READER"))
+    )
+
+    tabstack_api_key = _clean_secret(os.environ.get("TABSTACK_API_KEY"))
+    tabstack_base_url = (
+        os.environ.get("TABSTACK_BASE_URL", DEFAULT_TABSTACK_BASE_URL).strip()
+        or DEFAULT_TABSTACK_BASE_URL
+    )
+    tabstack_enabled = (
+        use_tabstack if use_tabstack is not None else bool(tabstack_api_key)
+    ) and bool(tabstack_api_key)
 
     downloaded: list[dict[str, str]] = []
     skipped_captcha: list[dict[str, str]] = []
@@ -144,13 +307,23 @@ def fetch_open_access_pdfs(
 
             success = False
             hit_captcha = False
+            access_gated = False
             last_reason = "no_open_access_pdf_found"
+            html_miss_urls: list[str] = []
 
             for cand_url in candidate_urls:
                 try:
                     resp = client.get(cand_url)
+                    if (
+                        _is_textual_response(resp) and contains_captcha_marker(resp.text, resp.headers)
+                    ) or contains_captcha_marker("", resp.headers):
+                        hit_captcha = True
+                        last_reason = "blocked_by_captcha_or_bot_gate"
+                        break
                     if resp.status_code >= 400:
                         last_reason = f"http_{resp.status_code}"
+                        if resp.status_code in _NON_BYPASSABLE_HTTP_STATUSES:
+                            access_gated = True
                         continue
                     ctype = resp.headers.get("content-type", "").lower()
                     if "pdf" in ctype or resp.content[:4] == b"%PDF":
@@ -170,6 +343,13 @@ def fetch_open_access_pdfs(
                             break
                         if pdf_url:
                             r2 = client.get(pdf_url)
+                            if (
+                                _is_textual_response(r2)
+                                and contains_captcha_marker(r2.text, r2.headers)
+                            ) or contains_captcha_marker("", r2.headers):
+                                hit_captcha = True
+                                last_reason = "blocked_by_captcha_or_bot_gate"
+                                break
                             if r2.status_code == 200 and _is_valid_pdf_bytes(r2.content):
                                 target_path.write_bytes(r2.content)
                                 downloaded.append(
@@ -177,8 +357,73 @@ def fetch_open_access_pdfs(
                                 )
                                 success = True
                                 break
+                            if r2.status_code in _NON_BYPASSABLE_HTTP_STATUSES:
+                                access_gated = True
+                                last_reason = f"http_{r2.status_code}"
+                                continue
+                            last_reason = (
+                                "invalid_pdf_payload"
+                                if r2.status_code == 200
+                                else f"http_{r2.status_code}"
+                            )
+                        final_url = str(resp.url)
+                        if final_url not in html_miss_urls:
+                            html_miss_urls.append(final_url)
                 except Exception as exc:
                     last_reason = f"network_error: {type(exc).__name__}"
+
+            if not success and not hit_captcha and not access_gated and html_miss_urls:
+                extractors: list[tuple[str, Any, str, str]] = []
+                if jina_enabled:
+                    extractors.append(
+                        ("jina_reader", _resolve_pdf_via_jina, jina_api_key, jina_base_url)
+                    )
+                if tabstack_enabled:
+                    extractors.append(
+                        ("tabstack", _resolve_pdf_via_tabstack, tabstack_api_key, tabstack_base_url)
+                    )
+                for landing_url in html_miss_urls:
+                    for ext_name, resolver, ext_key, ext_base in extractors:
+                        extracted_pdf_url, ext_captcha, ext_reason = resolver(
+                            client, landing_url, ext_key, ext_base
+                        )
+                        if ext_captcha:
+                            hit_captcha = True
+                            last_reason = "blocked_by_captcha_or_bot_gate"
+                            break
+                        if extracted_pdf_url:
+                            try:
+                                r2 = client.get(extracted_pdf_url)
+                                if (
+                                    _is_textual_response(r2)
+                                    and contains_captcha_marker(r2.text, r2.headers)
+                                ) or contains_captcha_marker("", r2.headers):
+                                    hit_captcha = True
+                                    last_reason = "blocked_by_captcha_or_bot_gate"
+                                    break
+                                if r2.status_code == 200 and _is_valid_pdf_bytes(r2.content):
+                                    target_path.write_bytes(r2.content)
+                                    downloaded.append(
+                                        {
+                                            "record_id": rec_id,
+                                            "file": str(target_path),
+                                            "source_url": str(r2.url),
+                                            "extractor": ext_name,
+                                        }
+                                    )
+                                    success = True
+                                    break
+                                last_reason = (
+                                    "invalid_pdf_payload"
+                                    if r2.status_code == 200
+                                    else f"http_{r2.status_code}"
+                                )
+                            except Exception as exc:
+                                last_reason = f"network_error: {type(exc).__name__}"
+                        elif ext_reason:
+                            last_reason = ext_reason
+                    if success or hit_captcha:
+                        break
 
             if not success:
                 entry = {"record_id": rec_id, "reason": last_reason}

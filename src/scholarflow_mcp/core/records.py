@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import csv
+import difflib
+import math
+import os
 import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import openpyxl
 
 from scholarflow_mcp.config import ProjectConfig
@@ -36,6 +40,219 @@ def normalize_title(raw: str | None) -> str:
     s = str(raw).lower()
     s = re.sub(r"[^a-z0-9]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+def compute_title_similarity(title_a: str | None, title_b: str | None) -> float:
+    """Compute deterministic lexical similarity in [0.0, 1.0] between two paper titles."""
+    na = normalize_title(title_a)
+    nb = normalize_title(title_b)
+    if not na or not nb:
+        return 0.0
+    seq_ratio = difflib.SequenceMatcher(None, na, nb).ratio()
+    tokens_a = set(na.split())
+    tokens_b = set(nb.split())
+    if len(tokens_a) < 2 or len(tokens_b) < 2:
+        return round(seq_ratio, 4)
+    union = tokens_a | tokens_b
+    jaccard = len(tokens_a & tokens_b) / len(union) if union else 0.0
+    return round(max(seq_ratio, jaccard), 4)
+
+
+def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
+    if not vec_a or len(vec_a) != len(vec_b):
+        return 0.0
+    dot = sum(a * b for a, b in zip(vec_a, vec_b, strict=True))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+class _EmbeddingHTTPStatusError(Exception):
+    def __init__(self, status_code: int) -> None:
+        super().__init__(f"http_{status_code}")
+        self.status_code = status_code
+
+
+def _clean_api_key(raw: str | None) -> str:
+    return (raw or "").replace("\r", "").replace("\n", "").strip()
+
+
+def _fetch_embeddings(
+    texts: list[str],
+    provider: str,
+    api_key: str,
+    timeout_seconds: float = 10.0,
+) -> list[list[float]]:
+    key = _clean_api_key(api_key)
+    if not key:
+        raise ValueError("MissingEmbeddingAPIKey")
+
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    with httpx.Client(timeout=timeout_seconds) as client:
+        if provider == "voyage":
+            resp = client.post(
+                "https://api.voyageai.com/v1/embeddings",
+                headers=headers,
+                json={"input": texts, "model": "voyage-3-lite"},
+            )
+            if resp.status_code != 200:
+                raise _EmbeddingHTTPStatusError(resp.status_code)
+            payload = resp.json()
+            data = payload.get("data")
+            if not isinstance(data, list) or len(data) != len(texts):
+                raise ValueError("MalformedVoyageResponse")
+            ordered = sorted(
+                enumerate(data),
+                key=lambda item: int(item[1].get("index", item[0])) if isinstance(item[1], dict) else item[0],
+            )
+            vectors = [[float(x) for x in item[1]["embedding"]] for item in ordered]
+            return vectors
+
+        if provider == "cohere":
+            resp = client.post(
+                "https://api.cohere.com/v2/embed",
+                headers=headers,
+                json={
+                    "texts": texts,
+                    "model": "embed-english-v3.0",
+                    "input_type": "clustering",
+                    "embedding_types": ["float"],
+                },
+            )
+            if resp.status_code != 200:
+                raise _EmbeddingHTTPStatusError(resp.status_code)
+            payload = resp.json()
+            emb = payload.get("embeddings")
+            raw_vecs = emb.get("float") if isinstance(emb, dict) else emb
+            if not isinstance(raw_vecs, list) or len(raw_vecs) != len(texts):
+                raise ValueError("MalformedCohereResponse")
+            return [[float(x) for x in vec] for vec in raw_vecs]
+
+    raise ValueError("UnsupportedEmbeddingProvider")
+
+
+def find_near_duplicate_records(
+    records: list[dict[str, Any]],
+    *,
+    threshold: float = 0.85,
+    use_embeddings: bool = False,
+    provider: str | None = None,
+    timeout_seconds: float = 10.0,
+) -> dict[str, Any]:
+    """Identify advisory near-duplicate record pairs without modifying records.
+
+    Uses deterministic lexical similarity by default (`use_embeddings=False`, zero HTTP/env reads).
+    When `use_embeddings=True`, uses opt-in `VOYAGE_API_KEY` or `COHERE_API_KEY` with fail-safe
+    fallback to deterministic lexical similarity.
+    """
+    method = "lexical"
+    used_provider = "none"
+    fallback_reason: str | None = None
+    embeddings: list[list[float]] | None = None
+
+    if use_embeddings:
+        voyage_key = _clean_api_key(os.environ.get("VOYAGE_API_KEY"))
+        cohere_key = _clean_api_key(os.environ.get("COHERE_API_KEY"))
+        chosen_provider = "none"
+        chosen_key = ""
+
+        if provider is None:
+            if voyage_key:
+                chosen_provider, chosen_key = "voyage", voyage_key
+            elif cohere_key:
+                chosen_provider, chosen_key = "cohere", cohere_key
+        else:
+            prov_norm = provider.strip().lower()
+            if prov_norm == "voyage":
+                chosen_provider, chosen_key = "voyage", voyage_key
+            elif prov_norm == "cohere":
+                chosen_provider, chosen_key = "cohere", cohere_key
+
+        if not chosen_key or chosen_provider == "none":
+            method = "lexical_fallback"
+            used_provider = "none"
+            fallback_reason = "missing_api_key"
+        elif len(records) < 2:
+            method = chosen_provider
+            used_provider = chosen_provider
+        else:
+            texts = [str(r.get("title") or "").strip() or "untitled" for r in records]
+            try:
+                embeddings = _fetch_embeddings(
+                    texts,
+                    chosen_provider,
+                    chosen_key,
+                    timeout_seconds=timeout_seconds,
+                )
+                method = chosen_provider
+                used_provider = chosen_provider
+            except _EmbeddingHTTPStatusError as exc:
+                method = "lexical_fallback"
+                used_provider = "none"
+                fallback_reason = f"http_{exc.status_code}"
+                embeddings = None
+            except Exception as exc:
+                method = "lexical_fallback"
+                used_provider = "none"
+                fallback_reason = type(exc).__name__
+                embeddings = None
+
+    pairs: list[dict[str, Any]] = []
+    n = len(records)
+    for i in range(n):
+        rec_a = records[i]
+        doi_a = normalize_doi(rec_a.get("doi"))
+        title_a = str(rec_a.get("title") or "")
+        norm_a = normalize_title(title_a)
+        year_a = str(rec_a.get("year") or "")[:4]
+        for j in range(i + 1, n):
+            rec_b = records[j]
+            doi_b = normalize_doi(rec_b.get("doi"))
+            if doi_a and doi_a == doi_b:
+                continue
+            title_b = str(rec_b.get("title") or "")
+            norm_b = normalize_title(title_b)
+            year_b = str(rec_b.get("year") or "")[:4]
+            if norm_a and norm_a == norm_b and year_a == year_b:
+                continue
+
+            if embeddings is not None:
+                sim = round(_cosine_similarity(embeddings[i], embeddings[j]), 4)
+            else:
+                sim = compute_title_similarity(title_a, title_b)
+
+            if sim >= threshold:
+                pairs.append(
+                    {
+                        "index_a": i,
+                        "index_b": j,
+                        "title_a": title_a,
+                        "title_b": title_b,
+                        "year_a": year_a,
+                        "year_b": year_b,
+                        "doi_a": doi_a,
+                        "doi_b": doi_b,
+                        "similarity": sim,
+                    }
+                )
+
+    pairs.sort(key=lambda p: (-float(p["similarity"]), int(p["index_a"]), int(p["index_b"])))
+    out: dict[str, Any] = {
+        "status": "ok",
+        "method": method,
+        "provider": used_provider,
+        "threshold": threshold,
+        "pairs_count": len(pairs),
+        "pairs": pairs,
+    }
+    if fallback_reason is not None:
+        out["fallback_reason"] = fallback_reason
+    return out
 
 
 def _pick(row: dict[str, Any], candidates: tuple[str, ...]) -> str:
@@ -78,22 +295,26 @@ def parse_csv_export(path: Path) -> list[dict[str, str]]:
 def parse_ris_export(path: Path) -> list[dict[str, str]]:
     records: list[dict[str, str]] = []
     current: dict[str, Any] = {"authors": []}
+
+    def _flush() -> None:
+        if current.get("title"):
+            records.append(
+                {
+                    "authors": "; ".join(current.get("authors", [])),
+                    "year": str(current.get("year", ""))[:4],
+                    "title": str(current.get("title", "")),
+                    "venue": str(current.get("venue", "")),
+                    "doi": normalize_doi(current.get("doi", "")),
+                    "url": str(current.get("url", "")),
+                }
+            )
+
     for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
-        if line.startswith("ER  -"):
-            if current.get("title"):
-                records.append(
-                    {
-                        "authors": "; ".join(current.get("authors", [])),
-                        "year": str(current.get("year", ""))[:4],
-                        "title": str(current.get("title", "")),
-                        "venue": str(current.get("venue", "")),
-                        "doi": normalize_doi(current.get("doi", "")),
-                        "url": str(current.get("url", "")),
-                    }
-                )
+        if re.match(r"^ER\s+-\s*$", line):
+            _flush()
             current = {"authors": []}
             continue
-        m = re.match(r"^([A-Z0-9]{2})\s{2}-\s*(.*)$", line)
+        m = re.match(r"^([A-Z0-9]{2})\s+-\s*(.*)$", line)
         if not m:
             continue
         tag, val = m.group(1), m.group(2).strip()
@@ -109,6 +330,7 @@ def parse_ris_export(path: Path) -> list[dict[str, str]]:
             current["doi"] = val
         elif tag == "UR" and not current.get("url"):
             current["url"] = val
+    _flush()
     return records
 
 
@@ -141,6 +363,11 @@ def ingest_and_deduplicate_exports(
     project_dir: str,
     export_files: list[dict[str, str]],
     reset_existing: bool = True,
+    *,
+    detect_near_duplicates: bool = False,
+    near_dup_threshold: float = 0.85,
+    use_embeddings: bool = False,
+    timeout_seconds: float = 10.0,
 ) -> dict[str, Any]:
     """Ingest CSV/RIS/BibTeX exports across 5 SPAR-4-SLR pathways, deduplicate, and update Search_Log.xlsx.
 
@@ -242,7 +469,7 @@ def ingest_and_deduplicate_exports(
     style_sheet(ws_flow, {1: 28, 2: 58, 3: 12, 4: 16, 5: 36})
     wb.save(log_path)
 
-    return {
+    result: dict[str, Any] = {
         "status": "ok",
         "files_processed": len(export_files),
         "raw_records_total": sum(pathway_raw.values()),
@@ -252,6 +479,16 @@ def ingest_and_deduplicate_exports(
         "pathway_unique_counts": pathway_unique,
         "search_log_updated": str(log_path),
     }
+    if detect_near_duplicates:
+        near_dup = find_near_duplicate_records(
+            unique_records,
+            threshold=near_dup_threshold,
+            use_embeddings=use_embeddings,
+            timeout_seconds=timeout_seconds,
+        )
+        result["near_duplicate_candidates"] = near_dup["pairs"]
+        result["near_duplicate_method"] = near_dup["method"]
+    return result
 
 
 def reconcile_flow_counts(

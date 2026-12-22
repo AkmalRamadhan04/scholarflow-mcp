@@ -4,7 +4,7 @@
 
 > **English documentation:** Lihat [README.md](README.md).
 
-**ScholarFlow MCP** menggabungkan orkestrasi metodologi riset akademik (`skills/scholarflow/SKILL.md`) dengan **14 tool MCP deterministik** berbasis Python (`FastMCP`) agar seluruh komponen riset Anda—berkas PDF fisik, log pencarian 5 jalur, matriks ekstraksi kode tertutup (ADO–TCM), lembar uji reliabilitas pengode manusia buta (*Cohen's Kappa* & *PABAK*), berkas referensi `.bib`/`.ris`, gambar 300 DPI, hingga naskah `.docx`/`.md`—selalu **sinkron 100% dan teraudit otomatis**.
+**ScholarFlow MCP** menggabungkan orkestrasi metodologi riset akademik (`skills/scholarflow/SKILL.md`) dengan **15 tool MCP deterministik** berbasis Python (`FastMCP`)—termasuk pencarian literatur terfederasi lintas **OpenAlex, Crossref, SciSpace v1, & Semantic Scholar**—agar seluruh komponen riset Anda (berkas PDF fisik, log pencarian 5 jalur, matriks ekstraksi kode tertutup ADO–TCM, lembar uji reliabilitas pengode manusia buta *Cohen's Kappa* & *PABAK*, berkas referensi `.bib`/`.ris`, gambar 300 DPI, hingga naskah `.docx`/`.md`) selalu **sinkron 100% dan teraudit otomatis**.
 
 ---
 
