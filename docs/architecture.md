@@ -4,10 +4,11 @@
 
 Large Language Models excel at research scoping, conceptual synthesis, qualitative appraisal, and academic prose—but they are **unreliable at exact counting, file-system consistency, binary Excel XML rules, and cross-artifact synchronization**.
 
-ScholarFlow splits responsibilities cleanly across two layers:
+ScholarFlow splits responsibilities cleanly across three explicit boundaries (16 MCP tools total):
 
 1. **Agent Skill Layer (`skills/scholarflow/SKILL.md`):** Guides methodological choices, human confirmation checkpoints, FINER RQ formulation, and untrusted third-party data boundaries.
-2. **Deterministic MCP Server Layer (`src/scholarflow_mcp/`):** Executes every state-mutating, arithmetic, binary-file, and verification operation in pure, tested Python.
+2. **Deterministic MCP Core (15 Tools in `src/scholarflow_mcp/`):** Executes every state-mutating, arithmetic, binary-file, Excel DataValidation, human reliability (`Stage 5a/5b`), and 4-way verification operation in pure, deterministic Python.
+3. **Opt-In Stochastic Multi-Agent Triage (`Stage 1c`, Tool `run_multi_agent_blinded_screening`):** An explicitly isolated, non-deterministic pre-screening helper over OpenAI-compatible HTTPS endpoints (`ADAPTION_BASE_URL`, defaulting to Adaption hosted models). Requires `allow_external_api=True` before any study text leaves the machine, never silently falls back to heuristics, marks AI agreement (`ai_inter_model_agreement`) as non-human (`is_human_interrater_reliability: False`), and places all provisional exclusions/disagreements into `human_review_queue` before `Stage 1b` (`reconcile_flow_counts`).
 
 ## Single Source of Truth & 4-Way Audit Graph
 

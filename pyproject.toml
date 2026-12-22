@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "scholarflow-mcp"
 version = "0.2.1"
-description = "Unified Academic Research & Reproducible SLR MCP Server + Agent Skill Bundle (16 Tools: Multi-Agent Blinded Adaption Screening, Federated SciSpace/OpenAlex/Crossref/S2 Discovery, SPAR-4-SLR, PRISMA 2020, ADO-TCM, Blinded Reliability, 4-Way Integrity Audit)"
+description = "Unified Academic Research & Reproducible SLR MCP Server + Agent Skill Bundle (16 Tools: 15 Deterministic SPAR-4-SLR/PRISMA/ADO-TCM/Audit Tools + 1 Opt-In Multi-Agent Blinded Triage Tool)"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

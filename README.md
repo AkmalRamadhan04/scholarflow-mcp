@@ -9,7 +9,7 @@
 
 > **Bahasa Indonesia?** Read [README.id.md](README.id.md).
 
-**ScholarFlow MCP** bridges the gap between prompt-driven AI research assistants and **journal-ready, audit-grade academic reproducibility**. Built with the official Python MCP SDK (`FastMCP`) and bundled with a portable Agent Skill (`skills/scholarflow/SKILL.md`), it gives AI agents (Antigravity, Claude Desktop/Code, Cursor) **15 deterministic tools** that keep your federated literature discovery, physical PDFs, screening logs, closed-taxonomy coding matrices, blinded human inter-rater reliability worksheets, BibTeX/RIS files, 300 DPI figures, and Word/Markdown manuscripts **100% synchronized**.
+**ScholarFlow MCP** bridges the gap between prompt-driven AI research assistants and **journal-ready, audit-grade academic reproducibility**. Built with the official Python MCP SDK (`FastMCP`) and bundled with a portable Agent Skill (`skills/scholarflow/SKILL.md`), it gives AI agents (Antigravity, Claude Desktop/Code, Cursor) **16 MCP tools** (**15 deterministic reproducibility tools** + **1 opt-in multi-agent title/abstract triage tool** with mandatory human review queues) that keep your federated literature discovery, physical PDFs, screening logs, closed-taxonomy coding matrices, blinded human inter-rater reliability worksheets, BibTeX/RIS files, 300 DPI figures, and Word/Markdown manuscripts **100% synchronized**.
 
 ---
 
@@ -41,9 +41,9 @@ flowchart LR
 
     Agent --> Skill --> Server
 
-    subgraph Pipeline["8 Modular Reproducible Stages (14 Tools)"]
-        S0["0. Scaffold\n(EN / ID Presets)"]
-        S1["1. Multi-DB Dedup\n& 5-Pathway Flow"]
+    subgraph Pipeline["8 Modular Reproducible Stages (16 Tools: 15 Deterministic + 1 Opt-In AI Triage)"]
+        S0["0. Scaffold & Federated\nSearch (EN / ID)"]
+        S1["1. Multi-DB Dedup, Flow\n& Opt-In AI Triage (1c)"]
         S2["2. Legal OA Fetch\n& Clickable Queue"]
         S3["3. Physical Routing\n& 1-to-1 Notes"]
         S4["4. Closed-Taxonomy\nADO-TCM Matrix"]
@@ -109,25 +109,26 @@ Add the exact same `scholarflow` server block to:
 
 ## Complete Tool, Resource & Prompt Reference
 
-### 15 Deterministic MCP Tools
+### 16 MCP Tools (15 Deterministic + 1 Opt-In Multi-Agent Triage)
 
-| Stage | Tool Name | Purpose |
-| :---: | :--- | :--- |
-| **0** | `init_research_project` | Scaffold reproducible workspace (`EN` or `ID` preset), `scholarflow.yaml`, Excel workbooks & protocol DOCX |
-| **0b** | `search_scholarly_literature` | Federated scholarly search across **OpenAlex**, **Crossref**, **SciSpace v1**, & **Semantic Scholar** with DOI/title dedup & CSV export |
-| **1** | `ingest_and_deduplicate_exports` | Parse Scopus, OpenAlex, Crossref, SciELO, GS/PoP CSV, `.ris`, & `.bib` across 5 pathways with DOI/title dedup |
-| **1** | `reconcile_flow_counts` | Enforce exact 5-pathway SPAR-4-SLR / PRISMA 2020 flow arithmetic equations |
-| **2** | `fetch_open_access_pdfs` | Legal OA PDF retriever (OpenAlex + `citation_pdf_url`/OJS) with strict CAPTCHA refusal & PyMuPDF validation |
-| **2** | `build_manual_download_queue` | Generate prioritized `Fulltext_Download_Queue` sheet with clickable DOI/URL hyperlinks & standardized filenames |
-| **3** | `route_corpus_files` | Non-destructively route files (`core`, `excluded`, `background`, `misfiltered` + CSV manifest), verify PDFs & create 1-to-1 reading notes |
-| **4** | `configure_extraction_matrix` | Configure closed taxonomy (`Paradigm_Cluster`, `Method_Code`, ADO–TCM) & Excel-safe cell-range dropdowns |
-| **5** | `export_blinded_coder_workbook` | Export a 100%-blinded human co-coder workbook (zero Coder 1 leakage) with cluster-stratified shared overlap |
-| **5** | `compute_interrater_reliability` | Compute `% Agreement`, **Cohen's Kappa ($\kappa$)**, **PABAK**, Landis–Koch rating, & itemized disagreements |
-| **6** | `verify_and_export_bibliography` | Optional live Crossref/OpenAlex DOI verification + clean `.bib` & `.ris` export (zero `&`-joined RIS `AU` bugs) |
-| **7** | `generate_slr_figures` | Build 3 publication-ready **300 DPI** PNG figures directly from `Search_Log.xlsx` & `Extraction_Matrix.xlsx` |
-| **7** | `sync_manuscript_snapshot` | Single-Source-of-Truth builder compiling synchronized `.docx` & `.md` manuscript with embedded figures & appendix table |
-| **8** | `run_four_way_integrity_audit` | Execute **20+ deterministic 4-way checks** across PDFs, Search Log, Extraction Matrix/Notes, Manuscript, Bib/RIS & Protocol |
-| **8** | `get_project_status` | Instant dashboard of pipeline counts, pending items, last audit status, and next recommended tool |
+| Stage | Tool Name | Determinism | Purpose |
+| :---: | :--- | :---: | :--- |
+| **0** | `init_research_project` | Deterministic | Scaffold reproducible workspace (`EN` or `ID` preset), `scholarflow.yaml`, Excel workbooks & protocol DOCX |
+| **0b** | `search_scholarly_literature` | Deterministic (API) | Federated scholarly search across **OpenAlex**, **Crossref**, **SciSpace v1**, & **Semantic Scholar** with DOI/title dedup & CSV export |
+| **1a** | `ingest_and_deduplicate_exports` | Deterministic | Parse Scopus, OpenAlex, Crossref, SciELO, GS/PoP CSV, `.ris`, & `.bib` across 5 pathways with DOI/title dedup |
+| **1b** | `reconcile_flow_counts` | Deterministic | Enforce exact 5-pathway SPAR-4-SLR / PRISMA 2020 flow arithmetic equations |
+| **1c** | `run_multi_agent_blinded_screening` | **Opt-In Stochastic** | Blinded multi-agent title/abstract triage over OpenAI-compatible HTTPS endpoints (e.g., Adaption SEA-LION v5 + DeepSeek V4.1 + GLM-5.3) requiring `allow_external_api=True` and queuing all exclusions into `human_review_queue` (`mode="lexical_preview"` available offline) |
+| **2a** | `fetch_open_access_pdfs` | Deterministic (API) | Legal OA PDF retriever (OpenAlex + `citation_pdf_url`/OJS) with strict CAPTCHA refusal & PyMuPDF validation |
+| **2b** | `build_manual_download_queue` | Deterministic | Generate prioritized `Fulltext_Download_Queue` sheet with clickable DOI/URL hyperlinks & standardized filenames |
+| **3** | `route_corpus_files` | Deterministic | Non-destructively route files (`core`, `excluded`, `background`, `misfiltered` + CSV manifest), verify PDFs & create 1-to-1 reading notes |
+| **4** | `configure_extraction_matrix` | Deterministic | Configure closed taxonomy (`Paradigm_Cluster`, `Method_Code`, ADO–TCM) & Excel-safe cell-range dropdowns |
+| **5a** | `export_blinded_coder_workbook` | Deterministic | Export a 100%-blinded human co-coder workbook (zero Coder 1 leakage) with cluster-stratified shared overlap |
+| **5b** | `compute_interrater_reliability` | Deterministic | Compute human `% Agreement`, **Cohen's Kappa ($\kappa$)**, **PABAK**, Landis–Koch rating, & itemized disagreements |
+| **6** | `verify_and_export_bibliography` | Deterministic | Optional live Crossref/OpenAlex/S2 DOI verification + clean `.bib` & `.ris` export (zero `&`-joined RIS `AU` bugs) |
+| **7a** | `generate_slr_figures` | Deterministic | Build 3 publication-ready **300 DPI** PNG figures directly from `Search_Log.xlsx` & `Extraction_Matrix.xlsx` |
+| **7b** | `sync_manuscript_snapshot` | Deterministic | Single-Source-of-Truth builder compiling synchronized `.docx` & `.md` manuscript with embedded figures & appendix table |
+| **8a** | `run_four_way_integrity_audit` | Deterministic | Execute **25 deterministic 4-way checks** across PDFs, Search Log, Extraction Matrix/Notes, Manuscript, Bib/RIS & Protocol |
+| **8b** | `get_project_status` | Deterministic | Instant dashboard of pipeline counts, pending items, last audit status, and next recommended tool |
 
 ### 3 MCP Resources & 3 Guided Prompts
 
@@ -157,6 +158,8 @@ All tests run on a **100% synthetic demo dataset** (`examples/synthetic_demo/`) 
 
 - [Architecture & 4-Way Integrity Design](docs/architecture.md)
 - [Workflow Comparison: Standard AI Skills vs. ScholarFlow MCP](docs/workflow-comparison.md)
+- [Stage 1c Multi-Agent Triage Benchmark & Safeguards](docs/multi-agent-adaption-benchmark.md)
+- [Client Integration Cookbook (`uvx`, Antigravity, Claude, Cursor)](docs/client-integration-cookbook.md)
 - [Agent Skill Specification](skills/scholarflow/SKILL.md)
 - [Dokumentasi Bahasa Indonesia](README.id.md)
 

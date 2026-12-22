@@ -27,8 +27,10 @@ from scholarflow_mcp.core import (
 mcp = MCPServer(
     "scholarflow-mcp",
     instructions=(
-        "Unified Academic Research & Reproducible SLR MCP Server. "
+        "Unified Academic Research & Reproducible SLR MCP Server (15 deterministic reproducibility tools "
+        "+ 1 opt-in stochastic multi-agent title/abstract triage tool = 16 tools). "
         "Provides deterministic tools for SPAR-4-SLR / PRISMA 2020 5-pathway reconciliation, "
+        "opt-in blinded multi-agent triage with mandatory human review queues, "
         "legal OA PDF retrieval + clickable manual download queues, non-destructive corpus routing, "
         "closed-taxonomy ADO-TCM extraction matrices with Excel-safe dropdowns, 100%-blinded human "
         "second-coder exports & Cohen's Kappa/PABAK reliability, BibTeX/RIS verification, "
@@ -42,7 +44,7 @@ def _as_json(payload: dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 16 DETERMINISTIC & MULTI-AGENT MCP TOOLS
+# 16 MCP TOOLS (15 DETERMINISTIC + 1 OPT-IN MULTI-AGENT TRIAGE AT STAGE 1c)
 # =============================================================================
 
 
@@ -132,6 +134,44 @@ def reconcile_flow_counts(
         records.reconcile_flow_counts(
             project_dir=project_dir,
             counts_override=counts_override,
+        )
+    )
+
+
+@mcp.tool()
+def run_multi_agent_blinded_screening(
+    candidates: list[dict[str, Any]],
+    research_questions: list[str] | None = None,
+    inclusion_criteria: list[str] | None = None,
+    exclusion_codes: dict[str, str] | list[str] | None = None,
+    mode: str = "adaption",
+    allow_external_api: bool = False,
+    coder_a_model: str = screening.DEFAULT_CODER_A_MODEL,
+    coder_b_model: str = screening.DEFAULT_CODER_B_MODEL,
+    adjudicator_model: str = screening.DEFAULT_ADJUDICATOR_MODEL,
+    adjudicate_disagreements: bool = True,
+    confidence_review_threshold: float = 0.80,
+    project_dir: str | None = None,
+    timeout_seconds: float = 30.0,
+    max_tokens: int = 1600,
+) -> str:
+    """Stage 1c (Opt-In Non-Deterministic AI Triage): Blinded multi-agent title/abstract triage over OpenAI-compatible HTTPS endpoints (default: Adaption SEA-LION v5 + DeepSeek V4.1 Flash + GLM-5.3 Flash) with explicit `allow_external_api=True` consent, `human_review_queue` for all exclusions, and AI-only agreement warning."""
+    return _as_json(
+        screening.run_multi_agent_blinded_screening(
+            candidates=candidates,
+            research_questions=research_questions,
+            inclusion_criteria=inclusion_criteria,
+            exclusion_codes=exclusion_codes,
+            mode=mode,
+            allow_external_api=allow_external_api,
+            coder_a_model=coder_a_model,
+            coder_b_model=coder_b_model,
+            adjudicator_model=adjudicator_model,
+            adjudicate_disagreements=adjudicate_disagreements,
+            confidence_review_threshold=confidence_review_threshold,
+            project_dir=project_dir,
+            timeout_seconds=timeout_seconds,
+            max_tokens=max_tokens,
         )
     )
 
@@ -238,40 +278,6 @@ def compute_interrater_reliability(
             project_dir=project_dir,
             coder2_workbook_path=coder2_workbook_path,
             columns=columns,
-        )
-    )
-
-
-@mcp.tool()
-def run_multi_agent_blinded_screening(
-    candidates: list[dict[str, Any]],
-    research_questions: list[str] | None = None,
-    inclusion_criteria: list[str] | None = None,
-    exclusion_codes: dict[str, str] | list[str] | None = None,
-    mode: str = "auto",
-    coder_a_model: str = screening.DEFAULT_CODER_A_MODEL,
-    coder_b_model: str = screening.DEFAULT_CODER_B_MODEL,
-    adjudicator_model: str = screening.DEFAULT_ADJUDICATOR_MODEL,
-    adjudicate_disagreements: bool = True,
-    project_dir: str | None = None,
-    timeout_seconds: float = 30.0,
-    max_tokens: int = 1600,
-) -> str:
-    """Stage 5c: Run 100%-blinded multi-agent title/abstract screening over Adaption hosted models (SEA-LION v5 + DeepSeek V4.1 Flash + GLM-5.3 Flash adjudicator) with Cohen's Kappa/PABAK and offline fallback."""
-    return _as_json(
-        screening.run_multi_agent_blinded_screening(
-            candidates=candidates,
-            research_questions=research_questions,
-            inclusion_criteria=inclusion_criteria,
-            exclusion_codes=exclusion_codes,
-            mode=mode,
-            coder_a_model=coder_a_model,
-            coder_b_model=coder_b_model,
-            adjudicator_model=adjudicator_model,
-            adjudicate_disagreements=adjudicate_disagreements,
-            project_dir=project_dir,
-            timeout_seconds=timeout_seconds,
-            max_tokens=max_tokens,
         )
     )
 
@@ -428,7 +434,7 @@ def run_screening_and_extraction_cycle(project_dir: str) -> str:
     return (
         f"Continue the reproducible SLR cycle for project: `{project_dir}`.\n\n"
         "1. Call `get_project_status` first to inspect current stage counts.\n"
-        "2. Ingest database exports with `ingest_and_deduplicate_exports` and verify flow arithmetic with `reconcile_flow_counts`.\n"
+        "2. Ingest database exports with `ingest_and_deduplicate_exports`. If the researcher explicitly approves external LLM triage (`allow_external_api=True`), optionally run Stage 1c `run_multi_agent_blinded_screening`, present `human_review_queue` for human sign-off on all provisional exclusions, and then update `reconcile_flow_counts`.\n"
         "3. Retrieve legal OA PDFs via `fetch_open_access_pdfs` (never bypass CAPTCHAs) and log remaining items via `build_manual_download_queue`.\n"
         "4. Route reviewed full texts with `route_corpus_files` and lock closed codes via `configure_extraction_matrix`.\n"
         "5. Export a zero-leakage blinded workbook via `export_blinded_coder_workbook`, then compute κ & PABAK via `compute_interrater_reliability`.\n"
