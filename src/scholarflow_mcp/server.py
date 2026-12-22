@@ -1,4 +1,4 @@
-"""FastMCP server exposing all 15 ScholarFlow tools, 3 resources, and 3 guided prompts."""
+"""FastMCP server exposing all 16 ScholarFlow tools, 3 resources, and 3 guided prompts."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from scholarflow_mcp.core import (
     records,
     reliability,
     scaffold,
+    screening,
     sync_report,
 )
 
@@ -41,7 +42,7 @@ def _as_json(payload: dict[str, Any]) -> str:
 
 
 # =============================================================================
-# 15 DETERMINISTIC MCP TOOLS
+# 16 DETERMINISTIC & MULTI-AGENT MCP TOOLS
 # =============================================================================
 
 
@@ -237,6 +238,40 @@ def compute_interrater_reliability(
             project_dir=project_dir,
             coder2_workbook_path=coder2_workbook_path,
             columns=columns,
+        )
+    )
+
+
+@mcp.tool()
+def run_multi_agent_blinded_screening(
+    candidates: list[dict[str, Any]],
+    research_questions: list[str] | None = None,
+    inclusion_criteria: list[str] | None = None,
+    exclusion_codes: dict[str, str] | list[str] | None = None,
+    mode: str = "auto",
+    coder_a_model: str = screening.DEFAULT_CODER_A_MODEL,
+    coder_b_model: str = screening.DEFAULT_CODER_B_MODEL,
+    adjudicator_model: str = screening.DEFAULT_ADJUDICATOR_MODEL,
+    adjudicate_disagreements: bool = True,
+    project_dir: str | None = None,
+    timeout_seconds: float = 30.0,
+    max_tokens: int = 1600,
+) -> str:
+    """Stage 5c: Run 100%-blinded multi-agent title/abstract screening over Adaption hosted models (SEA-LION v5 + DeepSeek V4.1 Flash + GLM-5.3 Flash adjudicator) with Cohen's Kappa/PABAK and offline fallback."""
+    return _as_json(
+        screening.run_multi_agent_blinded_screening(
+            candidates=candidates,
+            research_questions=research_questions,
+            inclusion_criteria=inclusion_criteria,
+            exclusion_codes=exclusion_codes,
+            mode=mode,
+            coder_a_model=coder_a_model,
+            coder_b_model=coder_b_model,
+            adjudicator_model=adjudicator_model,
+            adjudicate_disagreements=adjudicate_disagreements,
+            project_dir=project_dir,
+            timeout_seconds=timeout_seconds,
+            max_tokens=max_tokens,
         )
     )
 
