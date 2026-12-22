@@ -663,11 +663,11 @@ def test_records_voyage_cohere_embeddings_and_fail_safe_fallback(
     assert len(ing_opt["near_duplicate_candidates"]) == 1
 
 
-def test_mcp_tool_count_at_15() -> None:
+def test_mcp_tool_count_at_16() -> None:
     import asyncio
 
     tools = asyncio.run(server.mcp.list_tools())
-    assert len(tools) == 15
+    assert len(tools) == 16
 
 
 def test_b04_b05_b06_ris_eof_single_space_bib_dedup_and_tabstack_markdown(
