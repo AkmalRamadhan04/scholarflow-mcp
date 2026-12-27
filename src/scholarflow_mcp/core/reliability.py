@@ -90,6 +90,7 @@ def export_blinded_coder_workbook(
     - Strips ALL Coder 1 labels (zero leakage of Paradigm_Cluster or Method_Code).
     - Stratifies shared overlap across paradigm clusters silently when multiple co-coders are listed.
     - Uses Excel-safe cell-range DataValidation referencing the bundled Codebook sheet.
+    - Never replaces an existing file, which may already hold the co-coder's ratings.
     """
     root = Path(project_dir).resolve()
     cfg = ProjectConfig.load(root)
@@ -100,6 +101,11 @@ def export_blinded_coder_workbook(
         if output_filename
         else cfg.resolve_path(root, "blinded_coder_file")
     )
+    if out_path.exists():
+        raise FileExistsError(
+            f"'{out_path}' already exists and may contain co-coder ratings. "
+            "Pass a new `output_filename` to export another workbook."
+        )
 
     wb_src = openpyxl.load_workbook(matrix_path, data_only=True)
     ws_m = wb_src[preset.sheet_matrix]

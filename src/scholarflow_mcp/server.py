@@ -255,7 +255,7 @@ def export_blinded_coder_workbook(
     overlap_ratio: float = 0.2,
     output_filename: str | None = None,
 ) -> str:
-    """Stage 5a: Export a 100%-blinded human second-coder Excel workbook (zero Coder 1 leakage) with cluster-stratified shared overlap."""
+    """Stage 5a: Export a 100%-blinded human second-coder Excel workbook (zero Coder 1 leakage) with cluster-stratified shared overlap. Never replaces an existing workbook: pass a new `output_filename` for another round."""
     return _as_json(
         reliability.export_blinded_coder_workbook(
             project_dir=project_dir,

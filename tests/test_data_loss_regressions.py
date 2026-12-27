@@ -271,6 +271,45 @@ def test_blinded_export_still_accepts_custom_names(tmp_path: Path, output_filena
     assert Path(res["blinded_workbook_path"]).exists()
 
 
+def test_blinded_export_keeps_ratings_already_entered_by_the_second_coder(
+    tmp_path: Path, synthetic_studies: list[dict[str, str]]
+) -> None:
+    proj = tmp_path / "slr"
+    _init(proj)
+    coding.configure_extraction_matrix(str(proj), studies=synthetic_studies)
+    sheet = Path(reliability.export_blinded_coder_workbook(str(proj))["blinded_workbook_path"])
+    wb = openpyxl.load_workbook(sheet)
+    for row, study in enumerate(synthetic_studies, start=2):
+        wb["Blinded_Coding_Sheet"].cell(row, 8).value = study["paradigm_cluster"]
+    wb.save(sheet)
+    filled = sheet.read_bytes()
+
+    with pytest.raises(FileExistsError, match="output_filename"):
+        reliability.export_blinded_coder_workbook(str(proj))
+
+    assert sheet.read_bytes() == filled
+    assert reliability.compute_interrater_reliability(str(proj))["metrics"]["Paradigm_Cluster"]["n"] == 6
+
+    # A second round is still possible under another name
+    second = reliability.export_blinded_coder_workbook(str(proj), output_filename="Coder2_Round2.xlsx")
+    assert Path(second["blinded_workbook_path"]).name == "Coder2_Round2.xlsx"
+    assert sheet.read_bytes() == filled
+
+
+@pytest.mark.parametrize("master", ["Extraction_Matrix.xlsx", "Search_Log.xlsx"])
+def test_blinded_export_never_replaces_the_master_workbooks(tmp_path: Path, master: str) -> None:
+    proj = tmp_path / "slr"
+    _init(proj)
+    coding.configure_extraction_matrix(str(proj), studies=[{"study_code": "S01", "title": "T"}])
+    path = proj / "03_Extraction_Coding" / master
+    before = path.read_bytes()
+
+    with pytest.raises(FileExistsError):
+        reliability.export_blinded_coder_workbook(str(proj), output_filename=master)
+
+    assert path.read_bytes() == before
+
+
 # =============================================================================
 # Stage 2: download file names
 # =============================================================================
