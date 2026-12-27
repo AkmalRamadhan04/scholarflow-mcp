@@ -16,6 +16,7 @@ Architectural & Methodological Contract:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -212,7 +213,8 @@ def _normalize_decision_payload(
 
     try:
         conf = float(raw_obj.get("confidence", 0.8))
-        conf = round(max(0.0, min(1.0, conf)), 3)
+        # NaN/Infinity is not a usable confidence: 0.0 routes the record to human review
+        conf = round(max(0.0, min(1.0, conf)), 3) if math.isfinite(conf) else 0.0
     except (TypeError, ValueError):
         conf = 0.8
 

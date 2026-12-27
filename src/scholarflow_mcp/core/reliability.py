@@ -127,7 +127,7 @@ def export_blinded_coder_workbook(
         )
         by_cluster.setdefault(cl, []).append(code)
 
-    coders = [c.strip() for c in (co_coders or ["Coder 2"]) if c.strip()]
+    coders = [c.strip() for c in (co_coders or []) if c.strip()] or ["Coder 2"]
     overlap_codes: set[str] = set()
     assignments: dict[str, str] = {}
 

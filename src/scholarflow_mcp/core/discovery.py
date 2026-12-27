@@ -368,6 +368,8 @@ def search_scholarly_literature(
             norm_t = normalize_title(rec["title"])
             if norm_t:
                 for existing in deduped:
+                    if doi and existing["doi"]:
+                        continue  # two different DOIs are two different works
                     if compute_title_similarity(rec["title"], existing["title"]) >= 0.92:
                         matched = existing
                         break
