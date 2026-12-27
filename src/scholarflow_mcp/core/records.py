@@ -374,6 +374,9 @@ def ingest_and_deduplicate_exports(
     With `reset_existing=False` the import is added to the logged candidates: records already in the log
     are skipped as duplicates and the pathway counts grow by the new unique records.
 
+    Records that share a title but are counted separately (e.g., a preprint and its journal version) are
+    always listed in `same_title_records`.
+
     Each item in `export_files` should be:
         {"path": "...", "pathway": "pathway_1_primary_db", "source_db": "Scopus"}
     """
@@ -482,6 +485,27 @@ def ingest_and_deduplicate_exports(
         )
     style_sheet(ws_cand)
 
+    # Same title, counted more than once: list every group that this import created or extended
+    title_groups: dict[str, dict[str, Any]] = {}
+    for row_no, row in enumerate(ws_cand.iter_rows(min_row=2, values_only=True), start=2):
+        rec_id, year, title, doi = (
+            row[col.get(h, pos)] for h, pos in (("Record_ID", 0), ("Year", 4), ("Title", 5), ("DOI", 7))
+        )
+        tkey = normalize_title(title)
+        if not tkey:
+            continue
+        group = title_groups.setdefault(tkey, {"title": str(title), "records": [], "last_row": row_no})
+        group["records"].append(
+            {"record_id": str(rec_id or ""), "year": str(year or "")[:4], "doi": normalize_doi(doi)}
+        )
+        group["last_row"] = row_no
+    first_new_row = ws_cand.max_row - len(unique_records) + 1
+    same_title_records = [
+        {"title": g["title"], "records": g["records"]}
+        for g in title_groups.values()
+        if len(g["records"]) > 1 and g["last_row"] >= first_new_row
+    ]
+
     # Update Flow sheet Assembling counts
     ws_flow = wb[preset.sheet_flow]
     flow_row_map = {ws_flow.cell(r, 1).value: r for r in range(2, ws_flow.max_row + 1)}
@@ -509,8 +533,15 @@ def ingest_and_deduplicate_exports(
         "flow_total_unique_screened": flow_total,
         "pathway_raw_counts": pathway_raw,
         "pathway_unique_counts": pathway_unique,
+        "same_title_records": same_title_records,
         "search_log_updated": str(log_path),
     }
+    if same_title_records:
+        result["warning"] = (
+            f"{len(same_title_records)} title(s) occur in more than one record, and each record is counted "
+            "separately. Check `same_title_records`: if the records report the same study (e.g., a preprint "
+            "and its journal version), exclude all but one."
+        )
     if detect_near_duplicates:
         near_dup = find_near_duplicate_records(
             unique_records,

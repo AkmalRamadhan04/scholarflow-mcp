@@ -216,7 +216,8 @@ def _normalize_decision_payload(
     except (TypeError, ValueError):
         conf = math.nan
     # A missing, non-numeric, NaN or infinite confidence is unusable: 0.0 routes the record to human review
-    conf = round(max(0.0, min(1.0, conf)), 3) if math.isfinite(conf) else 0.0
+    conf_reported = math.isfinite(conf)
+    conf = round(max(0.0, min(1.0, conf)), 3) if conf_reported else 0.0
 
     rationale = str(raw_obj.get("rationale") or raw_obj.get("adjudication_rationale") or "").strip()
     if not rationale:
@@ -229,6 +230,7 @@ def _normalize_decision_payload(
         "decision": decision,
         "exclusion_code": excl_code,
         "confidence": conf,
+        "confidence_reported": conf_reported,
         "rationale": rationale[:600],
     }
 
@@ -662,6 +664,8 @@ def run_multi_agent_blinded_screening(
 
             if prov_decision == "EXCLUDE":
                 review_reasons.append("provisional_exclusion_requires_human_signoff")
+            if not all(o["confidence_reported"] for o in (out_a, out_b, adj_out) if o is not None):
+                review_reasons.append("confidence_missing_or_invalid")
             if min_conf < confidence_review_threshold:
                 review_reasons.append(f"confidence_below_{confidence_review_threshold:.2f}")
 

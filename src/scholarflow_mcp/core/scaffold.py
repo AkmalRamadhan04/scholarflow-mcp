@@ -238,23 +238,26 @@ def init_research_project(
     project_dir: str,
     project_title: str,
     authors: list[str] | None = None,
-    language: str = "en",
-    framework: str = "spar4slr",
+    language: str | None = None,
+    framework: str | None = None,
     research_questions: list[str] | None = None,
     clusters: list[str] | None = None,
     method_codes: list[str] | None = None,
     exclusion_codes: list[str] | None = None,
-    include_ado_tcm: bool = True,
+    include_ado_tcm: bool | None = None,
 ) -> dict[str, Any]:
     """Scaffold a complete reproducible academic research / SLR project.
 
+    A new project defaults to `language="en"`, `framework="spar4slr"` and `include_ado_tcm=True`.
+
     Safe to re-run: existing files are never rewritten, only missing ones are created. On an
-    already-initialized project the saved `scholarflow.yaml` wins over the arguments of this call.
+    already-initialized project the saved `scholarflow.yaml` wins over the arguments of this call;
+    arguments that differ from it are listed in `ignored_arguments`.
     """
-    lang = language.lower().strip()
+    lang = (language or "en").lower().strip()
     if lang not in ("en", "id"):
         raise ValueError(f"Unsupported language '{language}'. Use 'en' or 'id'.")
-    fw = framework.lower().strip()
+    fw = (framework or "spar4slr").lower().strip()
     if fw not in ("spar4slr", "prisma2020", "empirical"):
         raise ValueError(f"Unsupported framework '{framework}'. Use 'spar4slr', 'prisma2020', or 'empirical'.")
 
@@ -263,9 +266,26 @@ def init_research_project(
 
     cfg_path = root / CONFIG_FILENAME
     already_initialized = cfg_path.exists()
+    ignored_arguments: dict[str, dict[str, Any]] = {}
     if already_initialized:
         # The saved taxonomy, language preset and paths decide where the project's data lives.
         cfg = ProjectConfig.load(root)
+        given = {
+            "project_title": project_title if project_title.strip() != cfg.project_title.strip() else None,
+            "authors": authors or None,
+            "language": lang if language else None,
+            "framework": fw if framework else None,
+            "research_questions": research_questions or None,
+            "clusters": clusters or None,
+            "method_codes": method_codes or None,
+            "exclusion_codes": exclusion_codes or None,
+            "include_ado_tcm": include_ado_tcm,
+        }
+        ignored_arguments = {
+            name: {"requested": value, "saved": getattr(cfg, name)}
+            for name, value in given.items()
+            if value is not None and value != getattr(cfg, name)
+        }
     else:
         cfg = ProjectConfig(
             project_title=project_title,
@@ -276,7 +296,7 @@ def init_research_project(
             clusters=clusters or list(DEFAULT_CLUSTERS),
             method_codes=method_codes or list(DEFAULT_METHOD_CODES),
             exclusion_codes=exclusion_codes or list(DEFAULT_EXCLUSION_CODES),
-            include_ado_tcm=include_ado_tcm,
+            include_ado_tcm=True if include_ado_tcm is None else include_ado_tcm,
         )
 
     def _rel(path: Path) -> str:
@@ -342,7 +362,7 @@ def init_research_project(
             encoding="utf-8",
         )
 
-    return {
+    result: dict[str, Any] = {
         "status": "ok",
         "project_root": str(root),
         "config_path": str(cfg_path),
@@ -352,4 +372,13 @@ def init_research_project(
         "created_directories": created_dirs,
         "created_files": created_files,
         "preserved_files": preserved_files,
+        "ignored_arguments": ignored_arguments,
     }
+    if ignored_arguments:
+        result["warning"] = (
+            f"This project already exists: its saved {CONFIG_FILENAME} was kept and these arguments were "
+            f"ignored: {', '.join(ignored_arguments)}. Change clusters, method codes and exclusion codes with "
+            f"`configure_extraction_matrix`, and the other settings in {CONFIG_FILENAME}. Do not switch the "
+            "language there: it also sets the folder and sheet names of the existing files."
+        )
+    return result

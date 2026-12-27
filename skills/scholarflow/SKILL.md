@@ -20,6 +20,7 @@ ScholarFlow pairs **methodological orchestration** (this skill) with **16 MCP to
 3. **Ethical & Legal Acquisition Only:** `fetch_open_access_pdfs` uses legal OpenAlex OA endpoints and standard `citation_pdf_url` / OJS links. Never attempt to bypass paywalls, CAPTCHAs, or anti-bot gates; log restricted papers into `build_manual_download_queue` for institutional/manual retrieval.
 4. **Zero Leakage in Human Co-Coding:** Always generate co-coder sheets via `export_blinded_coder_workbook` so Coder 2 never sees Coder 1's classifications.
 5. **No Submission Without 4-Way PASS:** Run `run_four_way_integrity_audit` before peer-review simulation or journal submission. Do not claim completion while any deterministic check reports `FAIL`.
+6. **Relay Every Warning:** When a tool result contains `warning` or `next_step`, tell the researcher what it says before moving on. In particular, let the researcher decide on each group in `same_title_records` before `reconcile_flow_counts`.
 
 ## Modular Modes
 

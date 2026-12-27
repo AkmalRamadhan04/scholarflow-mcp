@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile
 
 import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
 
 from scholarflow_mcp.config import ProjectConfig, resolve_inside
 from scholarflow_mcp.core.excel_utils import (
@@ -14,6 +16,8 @@ from scholarflow_mcp.core.excel_utils import (
     add_safe_range_dropdown,
     style_sheet,
 )
+
+BLINDED_SHEET = "Blinded_Coding_Sheet"
 
 
 def cohens_kappa_and_pabak(
@@ -104,7 +108,8 @@ def export_blinded_coder_workbook(
     if out_path.exists():
         raise FileExistsError(
             f"'{out_path}' already exists and may contain co-coder ratings. "
-            "Pass a new `output_filename` to export another workbook."
+            "Pass a new `output_filename` to export another workbook, then give that file to "
+            "`compute_interrater_reliability` as `coder2_workbook_path`."
         )
 
     wb_src = openpyxl.load_workbook(matrix_path, data_only=True)
@@ -162,7 +167,7 @@ def export_blinded_coder_workbook(
     style_sheet(ws_cb, {1: 42, 2: 42, 3: 44})
 
     # Sheet 2: Blinded Worksheet (ZERO Coder 1 columns!)
-    ws_b = wb_out.create_sheet("Blinded_Coding_Sheet")
+    ws_b = wb_out.create_sheet(BLINDED_SHEET)
     ws_b.append(
         [
             "Study_Code",
@@ -218,7 +223,7 @@ def export_blinded_coder_workbook(
     wb_out.save(out_path)
 
     workload_summary = dict(Counter(assignments.values()))
-    return {
+    result: dict[str, Any] = {
         "status": "ok",
         "blinded_workbook_path": str(out_path),
         "total_studies": len(studies),
@@ -226,6 +231,31 @@ def export_blinded_coder_workbook(
         "workload_summary": workload_summary,
         "coder1_labels_leaked": False,
     }
+    default_path = cfg.resolve_path(root, "blinded_coder_file")
+    if out_path != default_path.resolve():
+        result["next_step"] = (
+            "When this workbook has been rated, call `compute_interrater_reliability` with "
+            f"`coder2_workbook_path` set to '{out_path}'. Without it, '{default_path.name}' is scored."
+        )
+    return result
+
+
+def _find_blinded_workbooks(folder: Path) -> list[Path]:
+    """Return every co-coder workbook under `folder`; other and unreadable Excel files are skipped."""
+    found: list[Path] = []
+    for path in sorted(folder.rglob("*.xlsx")):
+        if path.name.startswith("~$"):  # Excel lock file
+            continue
+        try:
+            wb = openpyxl.load_workbook(path, read_only=True)
+        except (BadZipFile, InvalidFileException, KeyError, OSError, ValueError):
+            continue
+        try:
+            if BLINDED_SHEET in wb.sheetnames:
+                found.append(path)
+        finally:
+            wb.close()
+    return found
 
 
 def compute_interrater_reliability(
@@ -233,7 +263,11 @@ def compute_interrater_reliability(
     coder2_workbook_path: str | None = None,
     columns: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Compare Coder 1 (Extraction_Matrix.xlsx) against Coder 2 (blinded workbook) using κ and PABAK."""
+    """Compare Coder 1 (Extraction_Matrix.xlsx) against Coder 2 (blinded workbook) using κ and PABAK.
+
+    Without `coder2_workbook_path` the default blinded workbook is scored. Other co-coder workbooks in the
+    extraction folder (e.g., a second round) are then listed in `other_coder2_workbooks`.
+    """
     root = Path(project_dir).resolve()
     cfg = ProjectConfig.load(root)
     preset = cfg.preset()
@@ -260,7 +294,7 @@ def compute_interrater_reliability(
         }
 
     wb2 = openpyxl.load_workbook(c2_path, data_only=True)
-    ws2 = wb2["Blinded_Coding_Sheet"] if "Blinded_Coding_Sheet" in wb2.sheetnames else wb2[wb2.sheetnames[-1]]
+    ws2 = wb2[BLINDED_SHEET] if BLINDED_SHEET in wb2.sheetnames else wb2[wb2.sheetnames[-1]]
     h2 = [c.value for c in ws2[1]]
     col2 = {h: i for i, h in enumerate(h2) if h}
     p2_records: dict[str, dict[str, str]] = {}
@@ -299,8 +333,15 @@ def compute_interrater_reliability(
                 )
         metrics[c_name] = cohens_kappa_and_pabak(y1, y2)
 
-    return {
+    others: list[str] = []
+    if not coder2_workbook_path:
+        workbooks = _find_blinded_workbooks(cfg.resolve_path(root, "extraction_dir"))
+        others = [str(p) for p in workbooks if p.resolve() != c2_path.resolve()]
+
+    result: dict[str, Any] = {
         "status": "ok",
+        "coder2_workbook_path": str(c2_path),
+        "other_coder2_workbooks": others,
         "total_coder1_studies": len(p1_records),
         "unrated_by_coder2_count": len(missing_coder2),
         "unrated_study_codes": missing_coder2,
@@ -308,3 +349,10 @@ def compute_interrater_reliability(
         "disagreements_count": len(disagreements),
         "disagreements": disagreements,
     }
+    if others:
+        result["warning"] = (
+            f"Only the default workbook '{c2_path.name}' was scored, but {len(others)} other co-coder "
+            "workbook(s) exist. If a later round should be scored, pass its path from "
+            "`other_coder2_workbooks` as `coder2_workbook_path`."
+        )
+    return result

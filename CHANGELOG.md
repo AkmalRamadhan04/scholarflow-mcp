@@ -4,6 +4,13 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Warnings for choices and counts that were easy to miss** (suggested by the Prelint review of PR #2):
+  - `init_research_project` on an existing project returns `ignored_arguments` with the requested and saved value of each argument that was not applied. `language`, `framework`, and `include_ado_tcm` now default to "not given"; new projects still start with `en`, `spar4slr`, and ADO-TCM columns.
+  - `ingest_and_deduplicate_exports` always returns `same_title_records`: records that share a title but are counted separately, such as a preprint and its journal version, also when the years differ or one of them was imported earlier.
+  - `export_blinded_coder_workbook` returns a `next_step` for a workbook under a custom name, and `compute_interrater_reliability` returns the workbook it scored (`coder2_workbook_path`) and warns about `other_coder2_workbooks` that it did not score.
+  - `human_review_queue` gives `confidence_missing_or_invalid` as a reason, and each coder result has `confidence_reported`, so a missing confidence can be told apart from a real 0.0.
+
 ### Fixed
 - **Research data is no longer erased or misplaced:**
   - `init_research_project` can be re-run safely: the search log, extraction matrix, protocol, and `scholarflow.yaml` of an existing project are kept, and only missing files are created. New result fields: `already_initialized`, `preserved_files`.

@@ -53,15 +53,15 @@ def init_research_project(
     project_dir: str,
     project_title: str,
     authors: list[str] | None = None,
-    language: str = "en",
-    framework: str = "spar4slr",
+    language: str | None = None,
+    framework: str | None = None,
     research_questions: list[str] | None = None,
     clusters: list[str] | None = None,
     method_codes: list[str] | None = None,
     exclusion_codes: list[str] | None = None,
-    include_ado_tcm: bool = True,
+    include_ado_tcm: bool | None = None,
 ) -> str:
-    """Stage 0: Initialize a reproducible academic research or SLR workspace with EN/ID presets, Excel logs, and protocol. Safe to re-run: existing files and the saved configuration are kept."""
+    """Stage 0: Initialize a reproducible academic research or SLR workspace with EN/ID presets, Excel logs, and protocol. New projects default to language 'en' (or 'id'), framework 'spar4slr' (or 'prisma2020', 'empirical') and ADO-TCM columns. Safe to re-run: existing files and the saved configuration are kept, and `ignored_arguments` lists what was not applied."""
     return _as_json(
         scaffold.init_research_project(
             project_dir=project_dir,
@@ -114,7 +114,7 @@ def ingest_and_deduplicate_exports(
     export_files: list[dict[str, str]],
     reset_existing: bool = True,
 ) -> str:
-    """Stage 1a: Parse CSV/RIS/BibTeX exports across 5 SPAR-4-SLR pathways, deduplicate by DOI/title, and update Search_Log.xlsx."""
+    """Stage 1a: Parse CSV/RIS/BibTeX exports across 5 SPAR-4-SLR pathways, deduplicate by DOI/title, and update Search_Log.xlsx. Titles counted more than once (e.g., preprint and journal version) are listed in `same_title_records`."""
     return _as_json(
         records.ingest_and_deduplicate_exports(
             project_dir=project_dir,
@@ -272,7 +272,7 @@ def compute_interrater_reliability(
     coder2_workbook_path: str | None = None,
     columns: list[str] | None = None,
 ) -> str:
-    """Stage 5b: Compute % Agreement, Cohen's Kappa (κ), PABAK, Landis–Koch interpretation, and itemized disagreements between Coder 1 & Coder 2."""
+    """Stage 5b: Compute % Agreement, Cohen's Kappa (κ), PABAK, Landis–Koch interpretation, and itemized disagreements between Coder 1 & Coder 2. Scores the default workbook unless `coder2_workbook_path` is given."""
     return _as_json(
         reliability.compute_interrater_reliability(
             project_dir=project_dir,
