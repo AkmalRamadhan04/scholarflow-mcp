@@ -457,9 +457,11 @@ def ingest_and_deduplicate_exports(
                 }
             )
 
-    start_idx = ws_cand.max_row
+    # Continue after the highest logged ID: rows may have been deleted by hand since the last import
+    logged_ids = (re.fullmatch(r"R(\d+)", str(c.value or "").strip()) for c in ws_cand["A"][1:])
+    last_id = max([ws_cand.max_row - 1, *(int(m.group(1)) for m in logged_ids if m)])
     for offset, rec in enumerate(unique_records, start=1):
-        rec_id = f"R{start_idx - 1 + offset:04d}"
+        rec_id = f"R{last_id + offset:04d}"
         ws_cand.append(
             [
                 rec_id,

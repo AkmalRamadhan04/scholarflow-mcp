@@ -14,7 +14,7 @@ from typing import Any
 
 import pymupdf
 
-from scholarflow_mcp.config import ProjectConfig
+from scholarflow_mcp.config import ProjectConfig, resolve_inside
 
 VALID_DESTINATIONS = {
     "core": "core_dir",
@@ -50,14 +50,6 @@ def _safe_move(src: Path, dst: Path) -> str:
     os.chmod(src, os.stat(src).st_mode | stat.S_IWUSR | stat.S_IRUSR)
     shutil.move(str(src), str(dst))
     return "moved"
-
-
-def _resolve_inside(folder: Path, name: str) -> Path:
-    """Join `name` onto `folder`, refusing names that point outside it (`../`, absolute paths)."""
-    target = folder / name
-    if folder.resolve() not in target.resolve().parents:
-        raise ValueError(f"Target name '{name}' points outside '{folder}'.")
-    return target
 
 
 def _sanitize_slug(text: str, max_len: int = 24) -> str:
@@ -194,8 +186,8 @@ def route_corpus_files(
             target_name = src_path.name
 
         # Resolve every output path before moving anything
-        dst_path = _resolve_inside(dest_dir, target_name)
-        note_path = _resolve_inside(notes_dir, f"{study_stem}.md") if dest_key == "core" else None
+        dst_path = resolve_inside(dest_dir, target_name)
+        note_path = resolve_inside(notes_dir, f"{study_stem}.md") if dest_key == "core" else None
         try:
             move_status = _safe_move(src_path, dst_path)
         except FileExistsError:
@@ -221,23 +213,26 @@ def route_corpus_files(
                 f"- **{study_code or target_name}** — {item.get('authors', '')} ({item.get('year', '')}): "
                 f"*{item.get('title', target_name)}* | **Code:** `{excl_code}` | **Reason:** {reason}\n"
             )
-            with excl_md.open("a", encoding="utf-8") as f:
-                f.write(entry)
+            logged = excl_md.read_text(encoding="utf-8", errors="replace") if excl_md.exists() else ""
+            if f"\n{entry}" not in f"\n{logged}\n":  # a re-sent decision is already logged
+                with excl_md.open("a", encoding="utf-8") as f:
+                    f.write(entry)
         elif dest_key == "misfiltered":
             manifest_csv.parent.mkdir(parents=True, exist_ok=True)
+            source = item.get("original_source", "search_import")
+            reason = item.get("reason", "Out-of-topic misfiltered query result")
+            manifest_row = ["" if v is None else str(v) for v in (target_name, source, reason)]
             write_header = not manifest_csv.exists()
-            with manifest_csv.open("a", encoding="utf-8", newline="") as f:
-                writer = csv.writer(f)
-                if write_header:
-                    writer.writerow(["filename", "original_source", "reason", "archived_at"])
-                writer.writerow(
-                    [
-                        target_name,
-                        item.get("original_source", "search_import"),
-                        item.get("reason", "Out-of-topic misfiltered query result"),
-                        datetime.now(UTC).isoformat(timespec="seconds"),
-                    ]
-                )
+            logged_rows: list[list[str]] = []
+            if not write_header:
+                with manifest_csv.open("r", encoding="utf-8", errors="replace", newline="") as f:
+                    logged_rows = [r[:3] for r in csv.reader(f)]
+            if manifest_row not in logged_rows:  # a re-sent decision is already logged
+                with manifest_csv.open("a", encoding="utf-8", newline="") as f:
+                    writer = csv.writer(f)
+                    if write_header:
+                        writer.writerow(["filename", "original_source", "reason", "archived_at"])
+                    writer.writerow([*manifest_row, datetime.now(UTC).isoformat(timespec="seconds")])
 
         routed.append(
             {

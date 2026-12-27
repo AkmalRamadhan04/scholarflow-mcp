@@ -10,7 +10,7 @@ import pytest
 from docx import Document
 
 from scholarflow_mcp.config import ProjectConfig
-from scholarflow_mcp.core import acquisition, coding, corpus, records, scaffold
+from scholarflow_mcp.core import acquisition, coding, corpus, records, reliability, scaffold
 from tests.conftest import create_valid_pdf, create_valid_pdf_bytes
 
 
@@ -211,6 +211,64 @@ def test_routing_still_accepts_plain_and_nested_target_names(tmp_path: Path) -> 
     )
 
     assert _files(proj / "02_Literature" / "6_Background") == {"Plain name.pdf", "theme/nested.pdf"}
+
+
+def test_resending_routing_decisions_logs_each_file_once(tmp_path: Path) -> None:
+    proj = tmp_path / "slr"
+    _init(proj)
+    for name in ("e.pdf", "m.pdf"):
+        create_valid_pdf(proj / "02_Literature" / "2_Unclassified" / name, name)
+    excluded = {"source_filename": "e.pdf", "destination": "excluded", "study_code": "EX1", "reason": "Editorial"}
+    misfiltered = {"source_filename": "m.pdf", "destination": "misfiltered", "reason": "Botany"}
+    log = proj / "03_Extraction_Coding" / "Reading_Notes" / "_Excluded_FullText.md"
+    manifest = proj / "02_Literature" / "archive_misfiltered" / "_Manifest_Misfiltered.csv"
+
+    corpus.route_corpus_files(str(proj), [excluded, misfiltered])
+    log_before, manifest_before = log.read_text(encoding="utf-8"), manifest.read_text(encoding="utf-8")
+    assert (log_before.count("**EX1**"), manifest_before.count("m.pdf")) == (1, 1)
+
+    corpus.route_corpus_files(str(proj), [excluded, misfiltered])
+    assert log.read_text(encoding="utf-8") == log_before
+    assert manifest.read_text(encoding="utf-8") == manifest_before
+
+    # A changed reason is new information (also when it only shortens the logged text), so it is logged
+    corpus.route_corpus_files(str(proj), [{**excluded, "reason": "Edit"}, {**misfiltered, "reason": "Bot"}])
+    assert log.read_text(encoding="utf-8").count("**EX1**") == 2
+    assert manifest.read_text(encoding="utf-8").count("m.pdf") == 2
+
+
+# =============================================================================
+# Stage 5a: blinded workbook location
+# =============================================================================
+
+
+@pytest.mark.parametrize("output_filename", ["../../OUTSIDE.xlsx", "{abs}/OUTSIDE.xlsx"])
+def test_blinded_export_refuses_to_write_outside_the_extraction_folder(
+    tmp_path: Path, output_filename: str
+) -> None:
+    proj = tmp_path / "slr"
+    _init(proj)
+    coding.configure_extraction_matrix(str(proj), studies=[{"study_code": "S01", "title": "T"}])
+    before = _files(tmp_path)
+
+    with pytest.raises(ValueError, match="outside"):
+        reliability.export_blinded_coder_workbook(
+            str(proj), output_filename=output_filename.format(abs=tmp_path.as_posix())
+        )
+
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("output_filename", ["Coder_B.xlsx", "round2/Coder_B.xlsx"])
+def test_blinded_export_still_accepts_custom_names(tmp_path: Path, output_filename: str) -> None:
+    proj = tmp_path / "slr"
+    _init(proj)
+    coding.configure_extraction_matrix(str(proj), studies=[{"study_code": "S01", "title": "T"}])
+
+    res = reliability.export_blinded_coder_workbook(str(proj), output_filename=output_filename)
+
+    assert Path(res["blinded_workbook_path"]) == proj / "03_Extraction_Coding" / output_filename
+    assert Path(res["blinded_workbook_path"]).exists()
 
 
 # =============================================================================

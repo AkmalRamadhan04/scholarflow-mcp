@@ -125,6 +125,44 @@ def test_incremental_import_keeps_manual_counts_of_pathways_without_rows(proj: P
     assert flow["total_unique_screened"] == 7
 
 
+@pytest.mark.parametrize(
+    ("deleted_row", "expected_ids"),
+    [
+        (3, ["R0001", "R0003", "R0004", "R0005", "R0006"]),
+        (None, ["R0001", "R0002", "R0003", "R0004", "R0005", "R0006"]),
+    ],
+)
+def test_incremental_import_never_reuses_a_record_id_in_the_log(
+    proj: Path, tmp_path: Path, deleted_row: int | None, expected_ids: list[str]
+) -> None:
+    export = _csv(tmp_path / "a.csv", *(f"Study number {i},A,2024,10.1/{i}" for i in range(4)))
+    records.ingest_and_deduplicate_exports(str(proj), [{"path": export}])
+    if deleted_row:
+        log = proj / "03_Extraction_Coding" / "Search_Log.xlsx"
+        wb = openpyxl.load_workbook(log)
+        wb["Candidates"].delete_rows(deleted_row)
+        wb.save(log)
+
+    export = _csv(tmp_path / "b.csv", "Newest paper,B,2024,10.1/y", "Other topic,B,2024,10.1/z")
+    records.ingest_and_deduplicate_exports(str(proj), [{"path": export}], reset_existing=False)
+
+    assert [r["Record_ID"] for r in _candidates(proj)] == expected_ids
+
+
+def test_incremental_import_numbers_after_custom_record_ids(proj: Path, tmp_path: Path) -> None:
+    export = _csv(tmp_path / "a.csv", "One,A,2024,10.1/1", "Two,A,2024,10.1/2")
+    records.ingest_and_deduplicate_exports(str(proj), [{"path": export}])
+    log = proj / "03_Extraction_Coding" / "Search_Log.xlsx"
+    wb = openpyxl.load_workbook(log)
+    wb["Candidates"]["A2"], wb["Candidates"]["A3"] = "SCOPUS-9000", 7
+    wb.save(log)
+
+    export = _csv(tmp_path / "b.csv", "Three,B,2024,10.1/3")
+    records.ingest_and_deduplicate_exports(str(proj), [{"path": export}], reset_existing=False)
+
+    assert _candidates(proj)[-1]["Record_ID"] == "R0003"
+
+
 def test_reset_import_still_replaces_everything(proj: Path, tmp_path: Path) -> None:
     records.ingest_and_deduplicate_exports(
         str(proj), [{"path": _csv(tmp_path / "a.csv", "One,A,2024,10.1/1", "Two,A,2024,10.1/2")}]
@@ -308,13 +346,26 @@ def test_audit_survives_a_reference_without_an_author_name(
 # =============================================================================
 
 
-@pytest.mark.parametrize("raw_confidence", ["NaN", "Infinity", "-Infinity", '"nan"', "1e999"])
-def test_non_finite_model_confidence_goes_to_human_review(
-    monkeypatch: pytest.MonkeyPatch, raw_confidence: str
+@pytest.mark.parametrize(
+    "confidence_field",
+    [
+        '"confidence": NaN,',
+        '"confidence": Infinity,',
+        '"confidence": -Infinity,',
+        '"confidence": "nan",',
+        '"confidence": 1e999,',
+        '"confidence": "high",',
+        '"confidence": "",',
+        '"confidence": null,',
+        "",
+    ],
+)
+def test_unusable_model_confidence_goes_to_human_review(
+    monkeypatch: pytest.MonkeyPatch, confidence_field: str
 ) -> None:
     monkeypatch.setenv("ADAPTION_API_KEY", "sk-test-adaption")
     monkeypatch.delenv("ADAPTION_BASE_URL", raising=False)
-    reply = f'{{"decision": "INCLUDE", "confidence": {raw_confidence}, "rationale": "ok"}}'
+    reply = f'{{"decision": "INCLUDE", {confidence_field} "rationale": "ok"}}'
     install_mock_httpx(
         monkeypatch, lambda _r: httpx.Response(200, json={"choices": [{"message": {"content": reply}}]})
     )
@@ -328,12 +379,12 @@ def test_non_finite_model_confidence_goes_to_human_review(
     json.dumps(res, allow_nan=False)
 
 
-def test_finite_model_confidence_is_unchanged() -> None:
+def test_usable_model_confidence_is_unchanged() -> None:
     def conf(value: Any) -> float:
         payload = {"decision": "INCLUDE", "confidence": value, "rationale": "ok"}
         return screening._normalize_decision_payload(payload, {"E1": "E1: x"})["confidence"]
 
-    assert [conf(v) for v in (0.93, 1.7, -2, "0.5", "high")] == [0.93, 1.0, 0.0, 0.5, 0.8]
+    assert [conf(v) for v in (0.93, 1.7, -2, "0.5")] == [0.93, 1.0, 0.0, 0.5]
 
 
 # =============================================================================

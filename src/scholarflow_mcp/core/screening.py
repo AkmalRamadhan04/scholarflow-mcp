@@ -212,11 +212,11 @@ def _normalize_decision_payload(
         excl_code = code_prefix if code_prefix in taxonomy else default_excl
 
     try:
-        conf = float(raw_obj.get("confidence", 0.8))
-        # NaN/Infinity is not a usable confidence: 0.0 routes the record to human review
-        conf = round(max(0.0, min(1.0, conf)), 3) if math.isfinite(conf) else 0.0
+        conf = float(raw_obj.get("confidence"))
     except (TypeError, ValueError):
-        conf = 0.8
+        conf = math.nan
+    # A missing, non-numeric, NaN or infinite confidence is unusable: 0.0 routes the record to human review
+    conf = round(max(0.0, min(1.0, conf)), 3) if math.isfinite(conf) else 0.0
 
     rationale = str(raw_obj.get("rationale") or raw_obj.get("adjudication_rationale") or "").strip()
     if not rationale:

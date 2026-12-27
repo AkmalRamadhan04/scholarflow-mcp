@@ -8,7 +8,7 @@ from typing import Any
 
 import openpyxl
 
-from scholarflow_mcp.config import ProjectConfig
+from scholarflow_mcp.config import ProjectConfig, resolve_inside
 from scholarflow_mcp.core.excel_utils import (
     OVERLAP_FILL,
     add_safe_range_dropdown,
@@ -96,7 +96,7 @@ def export_blinded_coder_workbook(
     preset = cfg.preset()
     matrix_path = cfg.resolve_path(root, "extraction_matrix_file")
     out_path = (
-        (cfg.resolve_path(root, "extraction_dir") / output_filename)
+        resolve_inside(cfg.resolve_path(root, "extraction_dir"), output_filename)
         if output_filename
         else cfg.resolve_path(root, "blinded_coder_file")
     )
