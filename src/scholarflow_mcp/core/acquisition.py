@@ -49,12 +49,13 @@ def contains_captcha_marker(text: str, headers: httpx.Headers | None = None) -> 
 
 def build_safe_filename(record_id: str, authors: str, year: str, title: str) -> str:
     """Create a standardized, OS-safe target PDF filename."""
+    safe_id = re.sub(r'[\\/:*?"<>|]', "_", str(record_id))
     first_auth = str(authors or "Anonymous").split(";")[0].split(",")[0].strip()
     first_auth = re.sub(r'[\\/:*?"<>|]', "", first_auth)[:25].strip() or "Anonymous"
     yr = re.sub(r"[^0-9]", "", str(year or ""))[:4] or "nd"
     clean_title = re.sub(r'[\\/:*?"<>|]', "", str(title or ""))
     short_title = " ".join(clean_title.split()[:6]) or "Untitled"
-    return f"{record_id}_{first_auth} ({yr}) - {short_title}.pdf"
+    return f"{safe_id}_{first_auth} ({yr}) - {short_title}.pdf"
 
 
 def to_clickable_url(doi: str | None, url: str | None) -> str:

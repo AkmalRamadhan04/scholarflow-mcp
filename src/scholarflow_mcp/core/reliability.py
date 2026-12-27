@@ -8,7 +8,7 @@ from typing import Any
 
 import openpyxl
 
-from scholarflow_mcp.config import ProjectConfig
+from scholarflow_mcp.config import ProjectConfig, resolve_inside
 from scholarflow_mcp.core.excel_utils import (
     OVERLAP_FILL,
     add_safe_range_dropdown,
@@ -90,16 +90,22 @@ def export_blinded_coder_workbook(
     - Strips ALL Coder 1 labels (zero leakage of Paradigm_Cluster or Method_Code).
     - Stratifies shared overlap across paradigm clusters silently when multiple co-coders are listed.
     - Uses Excel-safe cell-range DataValidation referencing the bundled Codebook sheet.
+    - Never replaces an existing file, which may already hold the co-coder's ratings.
     """
     root = Path(project_dir).resolve()
     cfg = ProjectConfig.load(root)
     preset = cfg.preset()
     matrix_path = cfg.resolve_path(root, "extraction_matrix_file")
     out_path = (
-        (cfg.resolve_path(root, "extraction_dir") / output_filename)
+        resolve_inside(cfg.resolve_path(root, "extraction_dir"), output_filename)
         if output_filename
         else cfg.resolve_path(root, "blinded_coder_file")
     )
+    if out_path.exists():
+        raise FileExistsError(
+            f"'{out_path}' already exists and may contain co-coder ratings. "
+            "Pass a new `output_filename` to export another workbook."
+        )
 
     wb_src = openpyxl.load_workbook(matrix_path, data_only=True)
     ws_m = wb_src[preset.sheet_matrix]
@@ -127,7 +133,7 @@ def export_blinded_coder_workbook(
         )
         by_cluster.setdefault(cl, []).append(code)
 
-    coders = [c.strip() for c in (co_coders or ["Coder 2"]) if c.strip()]
+    coders = [c.strip() for c in (co_coders or []) if c.strip()] or ["Coder 2"]
     overlap_codes: set[str] = set()
     assignments: dict[str, str] = {}
 

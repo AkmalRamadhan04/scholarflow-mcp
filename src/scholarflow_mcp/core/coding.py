@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,22 @@ import openpyxl
 
 from scholarflow_mcp.config import ProjectConfig
 from scholarflow_mcp.core.excel_utils import add_safe_range_dropdown, style_sheet
+
+EXCLUDED_FT_KEYS = (
+    "record_id",
+    "authors",
+    "year",
+    "title",
+    "doi",
+    "exclusion_code",
+    "reason_detail",
+    "category",
+)
+BLANK_RECORD_IDS = {"", "-", "—"}
+
+
+def _row_key(values: Iterable[Any]) -> tuple[str, ...]:
+    return tuple("" if v is None else str(v).strip() for v in values)
 
 
 def configure_extraction_matrix(
@@ -107,8 +124,9 @@ def configure_extraction_matrix(
             }
             if code in existing_rows:
                 r_idx = existing_rows[code]
+                # Partial update: columns the caller did not send keep their current value
                 for h_name, val in field_values.items():
-                    if h_name in col_map:
+                    if h_name in col_map and h_name.lower() in st:
                         ws_m.cell(r_idx, col_map[h_name]).value = val
             else:
                 row_out = [field_values.get(h, "") for h in headers]
@@ -172,24 +190,32 @@ def configure_extraction_matrix(
         )
     style_sheet(ws_c2, {1: 14, 2: 26, 3: 8, 4: 44, 5: 20, 6: 36, 7: 34, 8: 20, 9: 32})
 
-    # 4. Populate Excluded Full-Text sheet if supplied
+    # 4. Upsert Excluded Full-Text rows by Record_ID if supplied
     ws_ex = wb[preset.sheet_excluded_ft]
     if excluded_studies is not None:
         if replace_existing_studies and ws_ex.max_row > 1:
             ws_ex.delete_rows(2, ws_ex.max_row - 1)
+        ex_rows: dict[str, int] = {}
+        rows_without_id: set[tuple[str, ...]] = set()
+        for r in range(2, ws_ex.max_row + 1):
+            key = _row_key(ws_ex.cell(r, c).value for c in range(1, len(EXCLUDED_FT_KEYS) + 1))
+            if key[0] in BLANK_RECORD_IDS:
+                rows_without_id.add(key)
+            else:
+                ex_rows.setdefault(key[0], r)
         for ex in excluded_studies:
-            ws_ex.append(
-                [
-                    ex.get("record_id", ""),
-                    ex.get("authors", ""),
-                    ex.get("year", ""),
-                    ex.get("title", ""),
-                    ex.get("doi", ""),
-                    ex.get("exclusion_code", ""),
-                    ex.get("reason_detail", ""),
-                    ex.get("category", "Excluded"),
-                ]
-            )
+            row_out = [ex.get(k, "Excluded" if k == "category" else "") for k in EXCLUDED_FT_KEYS]
+            key = _row_key(row_out)
+            if key[0] in ex_rows:
+                for c_idx, k in enumerate(EXCLUDED_FT_KEYS, start=1):
+                    if k in ex:
+                        ws_ex.cell(ex_rows[key[0]], c_idx).value = ex[k]
+            elif key not in rows_without_id:
+                ws_ex.append(row_out)
+                if key[0] in BLANK_RECORD_IDS:
+                    rows_without_id.add(key)
+                else:
+                    ex_rows[key[0]] = ws_ex.max_row
         style_sheet(ws_ex)
 
     wb.save(matrix_path)

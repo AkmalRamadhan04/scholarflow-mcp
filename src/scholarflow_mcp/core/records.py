@@ -218,7 +218,7 @@ def find_near_duplicate_records(
             title_b = str(rec_b.get("title") or "")
             norm_b = normalize_title(title_b)
             year_b = str(rec_b.get("year") or "")[:4]
-            if norm_a and norm_a == norm_b and year_a == year_b:
+            if norm_a and norm_a == norm_b and year_a == year_b and not (doi_a and doi_b):
                 continue
 
             if embeddings is not None:
@@ -371,6 +371,9 @@ def ingest_and_deduplicate_exports(
 ) -> dict[str, Any]:
     """Ingest CSV/RIS/BibTeX exports across 5 SPAR-4-SLR pathways, deduplicate, and update Search_Log.xlsx.
 
+    With `reset_existing=False` the import is added to the logged candidates: records already in the log
+    are skipped as duplicates and the pathway counts grow by the new unique records.
+
     Each item in `export_files` should be:
         {"path": "...", "pathway": "pathway_1_primary_db", "source_db": "Scopus"}
     """
@@ -379,8 +382,39 @@ def ingest_and_deduplicate_exports(
     preset = cfg.preset()
     log_path = cfg.resolve_path(root, "search_log_file")
 
+    wb = openpyxl.load_workbook(log_path)
+    ws_cand = wb[preset.sheet_candidates]
+    if reset_existing and ws_cand.max_row > 1:
+        ws_cand.delete_rows(2, ws_cand.max_row - 1)
+
     seen_dois: set[str] = set()
-    seen_title_keys: set[tuple[str, str]] = set()
+    title_dois: dict[tuple[str, str], set[str]] = {}
+
+    def _is_duplicate(title: Any, year: Any, doi: str) -> bool:
+        """Check a record against everything seen so far, then remember it."""
+        tkey = (normalize_title(title), str(year or "")[:4])
+        known_dois = title_dois.get(tkey)
+        # Same title and year means duplicate, unless both sides carry a DOI and the DOIs differ
+        is_dup = bool(doi and doi in seen_dois) or (known_dois is not None and not (doi and known_dois))
+        if known_dois is None and tkey[0] and not is_dup:
+            known_dois = title_dois[tkey] = set()
+        if doi:
+            seen_dois.add(doi)
+            if known_dois is not None:
+                known_dois.add(doi)
+        return is_dup
+
+    logged_rows: dict[str, int] = {k: 0 for k in PATHWAY_KEYS}
+    col = {c.value: i for i, c in enumerate(ws_cand[1])}
+    for row in ws_cand.iter_rows(min_row=2, values_only=True):
+        title, year, doi = (row[col.get(h, pos)] for h, pos in (("Title", 5), ("Year", 4), ("DOI", 7)))
+        if not title:
+            continue
+        _is_duplicate(title, year, normalize_doi(doi))
+        logged_pathway = row[col.get("Pathway", 1)]
+        if logged_pathway in logged_rows:
+            logged_rows[logged_pathway] += 1
+
     pathway_raw: dict[str, int] = {k: 0 for k in PATHWAY_KEYS}
     pathway_unique: dict[str, int] = {k: 0 for k in PATHWAY_KEYS}
     unique_records: list[dict[str, str]] = []
@@ -410,15 +444,9 @@ def ingest_and_deduplicate_exports(
         pathway_raw[pathway] += len(rows)
         for rec in rows:
             doi = normalize_doi(rec.get("doi"))
-            tkey = (normalize_title(rec.get("title")), str(rec.get("year", ""))[:4])
-            is_dup = (doi and doi in seen_dois) or (tkey[0] and tkey in seen_title_keys)
-            if is_dup:
+            if _is_duplicate(rec.get("title"), rec.get("year"), doi):
                 duplicates_removed += 1
                 continue
-            if doi:
-                seen_dois.add(doi)
-            if tkey[0]:
-                seen_title_keys.add(tkey)
             pathway_unique[pathway] += 1
             unique_records.append(
                 {
@@ -429,14 +457,11 @@ def ingest_and_deduplicate_exports(
                 }
             )
 
-    wb = openpyxl.load_workbook(log_path)
-    ws_cand = wb[preset.sheet_candidates]
-    if reset_existing and ws_cand.max_row > 1:
-        ws_cand.delete_rows(2, ws_cand.max_row - 1)
-
-    start_idx = ws_cand.max_row
+    # Continue after the highest logged ID: rows may have been deleted by hand since the last import
+    logged_ids = (re.fullmatch(r"R(\d+)", str(c.value or "").strip()) for c in ws_cand["A"][1:])
+    last_id = max([ws_cand.max_row - 1, *(int(m.group(1)) for m in logged_ids if m)])
     for offset, rec in enumerate(unique_records, start=1):
-        rec_id = f"R{start_idx - 1 + offset:04d}"
+        rec_id = f"R{last_id + offset:04d}"
         ws_cand.append(
             [
                 rec_id,
@@ -460,12 +485,18 @@ def ingest_and_deduplicate_exports(
     # Update Flow sheet Assembling counts
     ws_flow = wb[preset.sheet_flow]
     flow_row_map = {ws_flow.cell(r, 1).value: r for r in range(2, ws_flow.max_row + 1)}
+    flow_total = 0
     for pkey in PATHWAY_KEYS:
+        count = pathway_unique[pkey]
+        if not reset_existing:
+            # Counts entered by hand may exceed the logged rows (e.g., a team seed corpus never imported)
+            recorded = int(ws_flow.cell(flow_row_map[pkey], 3).value or 0) if pkey in flow_row_map else 0
+            count += max(recorded, logged_rows[pkey])
         if pkey in flow_row_map:
-            ws_flow.cell(flow_row_map[pkey], 3).value = pathway_unique[pkey]
-    total_unique = sum(pathway_unique.values())
+            ws_flow.cell(flow_row_map[pkey], 3).value = count
+        flow_total += count
     if "total_unique_screened" in flow_row_map:
-        ws_flow.cell(flow_row_map["total_unique_screened"], 3).value = total_unique
+        ws_flow.cell(flow_row_map["total_unique_screened"], 3).value = flow_total
     style_sheet(ws_flow, {1: 28, 2: 58, 3: 12, 4: 16, 5: 36})
     wb.save(log_path)
 
@@ -474,7 +505,8 @@ def ingest_and_deduplicate_exports(
         "files_processed": len(export_files),
         "raw_records_total": sum(pathway_raw.values()),
         "duplicates_removed": duplicates_removed,
-        "unique_records_total": total_unique,
+        "unique_records_total": sum(pathway_unique.values()),
+        "flow_total_unique_screened": flow_total,
         "pathway_raw_counts": pathway_raw,
         "pathway_unique_counts": pathway_unique,
         "search_log_updated": str(log_path),

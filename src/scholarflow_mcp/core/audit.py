@@ -307,10 +307,12 @@ def run_four_way_integrity_audit(
             ref_count = len(refs)
             body_prose = "\n".join(paras[:r_start]).lower()
             for ref in refs:
-                m_ref = re.match(r"^([^,(]+?)(?:,|\s*\().*?\((\d{4})", ref)
-                if not m_ref:
+                # Personal ("Smith, J. (2020)") and corporate ("World Bank. (2020)") authors
+                m_ref = re.match(r"^([^,(]+?)\s*(?:[,(].*?)??\((\d{4})", ref)
+                name_words = m_ref.group(1).strip().rstrip(".").split() if m_ref else []
+                if not name_words:
                     continue
-                surname = m_ref.group(1).strip().rstrip(".").split()[-1].lower()
+                surname = name_words[-1].lower()
                 yr = m_ref.group(2)
                 if not (surname in body_prose and yr in body_prose):
                     uncited_refs.append(f"{surname} ({yr})")
@@ -365,7 +367,9 @@ def run_four_way_integrity_audit(
         pdoc = Document(prot_path)
         ptext = "\n".join(p.text for p in pdoc.paragraphs)
         n_token = f"N = {len(m_codes)}"
-        prot_ok = len(ptext) > 200 and n_token in ptext
+        # Whole number only: "N = 5" must not match "N = 52", "N = 5.000" or "N = 5,000"
+        n_pattern = rf"\b{re.escape(n_token)}(?!\d|[.,]\d)"
+        prot_ok = len(ptext) > 200 and re.search(n_pattern, ptext) is not None
         add_check(
             "D4_09_protocol_synced_with_corpus",
             "Manuscript_Bib_Protocol",

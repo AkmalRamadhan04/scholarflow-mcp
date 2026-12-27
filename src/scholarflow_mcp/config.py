@@ -11,6 +11,14 @@ import yaml
 CONFIG_FILENAME = "scholarflow.yaml"
 
 
+def resolve_inside(folder: Path, name: str) -> Path:
+    """Join `name` onto `folder`, refusing names that point outside it (`../`, absolute paths)."""
+    target = folder / name
+    if folder.resolve() not in target.resolve().parents:
+        raise ValueError(f"Target name '{name}' points outside '{folder}'.")
+    return target
+
+
 @dataclass
 class LocalizationPreset:
     """Folder and artifact names for a given language preset."""

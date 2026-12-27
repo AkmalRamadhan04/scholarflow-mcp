@@ -2,6 +2,24 @@
 
 All notable changes to `scholarflow-mcp` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Research data is no longer erased or misplaced:**
+  - `init_research_project` can be re-run safely: the search log, extraction matrix, protocol, and `scholarflow.yaml` of an existing project are kept, and only missing files are created. New result fields: `already_initialized`, `preserved_files`.
+  - `route_corpus_files` keeps reading notes that already exist, refuses target names that leave the destination folder, and reports `name_conflicts` instead of replacing a different PDF of the same name.
+  - `configure_extraction_matrix` keeps the columns that a partial study update does not send.
+  - Download file names no longer contain path separators taken from the record ID.
+  - `export_blinded_coder_workbook` never replaces an existing file, so ratings already entered by the second coder are safe; pass a new `output_filename` for another round. It also refuses an `output_filename` outside the extraction folder.
+- **Review counts and checks:**
+  - Records with the same (or a similar) title but different DOIs are kept as separate records in `ingest_and_deduplicate_exports` and `search_scholarly_literature`. Preprint and journal versions therefore count as two until one is excluded by hand.
+  - `ingest_and_deduplicate_exports` with `reset_existing=False` skips records already in the log and adds to the flow counts instead of replacing them. New result field: `flow_total_unique_screened`.
+  - Incremental imports continue after the highest logged `Record_ID`, so an ID is not used twice after rows were deleted by hand.
+  - Re-sending `excluded_studies` updates the rows by `record_id` instead of listing them twice, and re-sending the same routing decision no longer repeats its line in the excluded log or the misfiltered manifest.
+  - The integrity audit compares the whole corpus number in the protocol (`N = 5` no longer matches `N = 52`) and checks citations of corporate authors such as "World Bank. (2020)".
+  - A missing, non-numeric, `NaN`, or infinite model confidence is sent to human review instead of counting as 0.8 or 1.0.
+  - Blank co-coder names fall back to `Coder 2` instead of failing the blinded export.
+
 ## [0.2.1] - 2026-12-22
 
 ### Added
