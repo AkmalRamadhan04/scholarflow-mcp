@@ -107,8 +107,9 @@ def configure_extraction_matrix(
             }
             if code in existing_rows:
                 r_idx = existing_rows[code]
+                # Partial update: columns the caller did not send keep their current value
                 for h_name, val in field_values.items():
-                    if h_name in col_map:
+                    if h_name in col_map and h_name.lower() in st:
                         ws_m.cell(r_idx, col_map[h_name]).value = val
             else:
                 row_out = [field_values.get(h, "") for h in headers]

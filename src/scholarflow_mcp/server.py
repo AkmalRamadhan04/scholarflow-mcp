@@ -61,7 +61,7 @@ def init_research_project(
     exclusion_codes: list[str] | None = None,
     include_ado_tcm: bool = True,
 ) -> str:
-    """Stage 0: Initialize a reproducible academic research or SLR workspace with EN/ID presets, Excel logs, and protocol."""
+    """Stage 0: Initialize a reproducible academic research or SLR workspace with EN/ID presets, Excel logs, and protocol. Safe to re-run: existing files and the saved configuration are kept."""
     return _as_json(
         scaffold.init_research_project(
             project_dir=project_dir,

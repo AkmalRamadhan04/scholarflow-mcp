@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import filecmp
 import os
 import re
 import shutil
@@ -43,10 +44,20 @@ def _safe_move(src: Path, dst: Path) -> str:
         if dst.exists():
             return "already_moved"
         raise FileNotFoundError(f"Source file not found: {src}")
+    if dst.exists() and not filecmp.cmp(src, dst, shallow=False):
+        raise FileExistsError(f"A different file already exists at: {dst}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(src, os.stat(src).st_mode | stat.S_IWUSR | stat.S_IRUSR)
     shutil.move(str(src), str(dst))
     return "moved"
+
+
+def _resolve_inside(folder: Path, name: str) -> Path:
+    """Join `name` onto `folder`, refusing names that point outside it (`../`, absolute paths)."""
+    target = folder / name
+    if folder.resolve() not in target.resolve().parents:
+        raise ValueError(f"Target name '{name}' points outside '{folder}'.")
+    return target
 
 
 def _sanitize_slug(text: str, max_len: int = 24) -> str:
@@ -129,8 +140,11 @@ def route_corpus_files(
         - `source_filename`: filename inside `2_Unclassified` (or absolute path)
         - `destination`: one of `core`, `excluded`, `background`, `methodology`, `regulation`, `misfiltered`
         - `study_code`: required for `core` (e.g., `"S01"`)
-        - `target_filename`: optional explicit target filename; auto-generated if omitted
+        - `target_filename`: optional explicit target filename inside the destination folder; auto-generated if omitted
         - `authors`, `year`, `title`, `doi`, `exclusion_code`, `reason`, `paradigm_cluster`, `method_code`, etc.
+
+    Existing reading notes are kept as they are. A file whose target name is already taken by a
+    different file stays where it is and is reported in `name_conflicts`.
     """
     root = Path(project_dir).resolve()
     cfg = ProjectConfig.load(root)
@@ -141,7 +155,9 @@ def route_corpus_files(
 
     routed: list[dict[str, Any]] = []
     corrupt_files: list[dict[str, str]] = []
+    name_conflicts: list[dict[str, str]] = []
     notes_created: list[str] = []
+    notes_preserved: list[str] = []
 
     for item in decisions:
         dest_key = str(item.get("destination", "")).lower().strip()
@@ -167,32 +183,37 @@ def route_corpus_files(
         if dest_key == "core" and not study_code:
             raise ValueError(f"`study_code` is required when routing '{src_path.name}' to 'core'.")
 
+        first_auth = str(item.get("authors", "Author")).split(";")[0].split(",")[0].strip()
+        yr = str(item.get("year", "nd"))[:4]
+        study_stem = f"{study_code}_{_sanitize_slug(first_auth)}_{yr}"
         if item.get("target_filename"):
             target_name = str(item["target_filename"])
         elif study_code:
-            first_auth = str(item.get("authors", "Author")).split(";")[0].split(",")[0].strip()
-            yr = str(item.get("year", "nd"))[:4]
-            ext = src_path.suffix or ".pdf"
-            target_name = f"{study_code}_{_sanitize_slug(first_auth)}_{yr}{ext}"
+            target_name = f"{study_stem}{src_path.suffix or '.pdf'}"
         else:
             target_name = src_path.name
 
-        dst_path = dest_dir / target_name
-        move_status = _safe_move(src_path, dst_path)
+        # Resolve every output path before moving anything
+        dst_path = _resolve_inside(dest_dir, target_name)
+        note_path = _resolve_inside(notes_dir, f"{study_stem}.md") if dest_key == "core" else None
+        try:
+            move_status = _safe_move(src_path, dst_path)
+        except FileExistsError:
+            name_conflicts.append({"file": str(src_path), "existing_target": str(dst_path)})
+            continue
 
         note_rel = ""
-        if dest_key == "core":
-            first_auth = str(item.get("authors", "Author")).split(";")[0].split(",")[0].strip()
-            yr = str(item.get("year", "nd"))[:4]
-            note_name = f"{study_code}_{_sanitize_slug(first_auth)}_{yr}.md"
-            note_path = notes_dir / note_name
-            note_path.parent.mkdir(parents=True, exist_ok=True)
-            note_path.write_text(
-                _render_reading_note(item, cfg.language, cfg.include_ado_tcm),
-                encoding="utf-8",
-            )
+        if note_path is not None:
             note_rel = str(note_path.relative_to(cfg.resolve_path(root, "extraction_dir"))).replace("\\", "/")
-            notes_created.append(note_rel)
+            if note_path.exists():
+                notes_preserved.append(note_rel)
+            else:
+                note_path.parent.mkdir(parents=True, exist_ok=True)
+                note_path.write_text(
+                    _render_reading_note(item, cfg.language, cfg.include_ado_tcm),
+                    encoding="utf-8",
+                )
+                notes_created.append(note_rel)
         elif dest_key == "excluded":
             excl_code = item.get("exclusion_code", "E1")
             reason = item.get("reason", "Excluded after full-text review.")
@@ -229,11 +250,20 @@ def route_corpus_files(
             }
         )
 
+    status = "ok"
+    if corrupt_files:
+        status = "partial_with_corrupt_pdfs"
+    elif name_conflicts:
+        status = "partial_with_name_conflicts"
+
     return {
-        "status": "ok" if not corrupt_files else "partial_with_corrupt_pdfs",
+        "status": status,
         "routed_count": len(routed),
         "notes_created_count": len(notes_created),
+        "notes_preserved_count": len(notes_preserved),
         "corrupt_pdfs_count": len(corrupt_files),
+        "name_conflicts_count": len(name_conflicts),
         "routed": routed,
         "corrupt_pdfs": corrupt_files,
+        "name_conflicts": name_conflicts,
     }

@@ -10,6 +10,7 @@ import openpyxl
 from docx import Document
 
 from scholarflow_mcp.config import (
+    CONFIG_FILENAME,
     DEFAULT_CLUSTERS,
     DEFAULT_EXCLUSION_CODES,
     DEFAULT_METHOD_CODES,
@@ -245,7 +246,11 @@ def init_research_project(
     exclusion_codes: list[str] | None = None,
     include_ado_tcm: bool = True,
 ) -> dict[str, Any]:
-    """Scaffold a complete reproducible academic research / SLR project."""
+    """Scaffold a complete reproducible academic research / SLR project.
+
+    Safe to re-run: existing files are never rewritten, only missing ones are created. On an
+    already-initialized project the saved `scholarflow.yaml` wins over the arguments of this call.
+    """
     lang = language.lower().strip()
     if lang not in ("en", "id"):
         raise ValueError(f"Unsupported language '{language}'. Use 'en' or 'id'.")
@@ -256,17 +261,26 @@ def init_research_project(
     root = Path(project_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
 
-    cfg = ProjectConfig(
-        project_title=project_title,
-        authors=authors or ["Lead Researcher"],
-        language=lang,
-        framework=fw,
-        research_questions=research_questions or [],
-        clusters=clusters or list(DEFAULT_CLUSTERS),
-        method_codes=method_codes or list(DEFAULT_METHOD_CODES),
-        exclusion_codes=exclusion_codes or list(DEFAULT_EXCLUSION_CODES),
-        include_ado_tcm=include_ado_tcm,
-    )
+    cfg_path = root / CONFIG_FILENAME
+    already_initialized = cfg_path.exists()
+    if already_initialized:
+        # The saved taxonomy, language preset and paths decide where the project's data lives.
+        cfg = ProjectConfig.load(root)
+    else:
+        cfg = ProjectConfig(
+            project_title=project_title,
+            authors=authors or ["Lead Researcher"],
+            language=lang,
+            framework=fw,
+            research_questions=research_questions or [],
+            clusters=clusters or list(DEFAULT_CLUSTERS),
+            method_codes=method_codes or list(DEFAULT_METHOD_CODES),
+            exclusion_codes=exclusion_codes or list(DEFAULT_EXCLUSION_CODES),
+            include_ado_tcm=include_ado_tcm,
+        )
+
+    def _rel(path: Path) -> str:
+        return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
 
     dir_keys = [
         "admin_dir",
@@ -289,30 +303,38 @@ def init_research_project(
     for k in dir_keys:
         d = cfg.resolve_path(root, k)
         d.mkdir(parents=True, exist_ok=True)
-        created_dirs.append(str(d.relative_to(root)))
+        created_dirs.append(_rel(d))
 
-    cfg_path = cfg.save(root)
     search_log = cfg.resolve_path(root, "search_log_file")
     matrix_path = cfg.resolve_path(root, "extraction_matrix_file")
     protocol_path = cfg.resolve_path(root, "protocol_file")
+    excl_md = cfg.resolve_path(root, "excluded_log_md")
+    manifest_csv = cfg.resolve_path(root, "misfiltered_manifest_csv")
+    readme_path = root / "README.md"
 
-    _build_initial_search_log(search_log, cfg)
-    _build_initial_extraction_matrix(matrix_path, cfg)
-    _build_initial_protocol_docx(protocol_path, cfg)
+    project_files = [cfg_path, search_log, matrix_path, protocol_path, excl_md, manifest_csv, readme_path]
+    preserved_files = [_rel(f) for f in project_files if f.exists()]
+    created_files = [_rel(f) for f in project_files if not f.exists()]
+
+    if not already_initialized:
+        cfg.save(root)
+    if not search_log.exists():
+        _build_initial_search_log(search_log, cfg)
+    if not matrix_path.exists():
+        _build_initial_extraction_matrix(matrix_path, cfg)
+    if not protocol_path.exists():
+        _build_initial_protocol_docx(protocol_path, cfg)
 
     # Create starter excluded log and misfiltered manifest
-    excl_md = cfg.resolve_path(root, "excluded_log_md")
     if not excl_md.exists():
         excl_md.write_text("# Full-Text Excluded Studies Log\n\n", encoding="utf-8")
 
-    manifest_csv = cfg.resolve_path(root, "misfiltered_manifest_csv")
     if not manifest_csv.exists():
         manifest_csv.write_text("filename,original_source,reason,archived_at\n", encoding="utf-8")
 
-    readme_path = root / "README.md"
     if not readme_path.exists():
         readme_path.write_text(
-            f"# {project_title}\n\n"
+            f"# {cfg.project_title}\n\n"
             f"- **Authors:** {', '.join(cfg.authors)}\n"
             f"- **Framework:** `{cfg.framework.upper()}`\n"
             f"- **Language Preset:** `{cfg.language}`\n"
@@ -324,16 +346,10 @@ def init_research_project(
         "status": "ok",
         "project_root": str(root),
         "config_path": str(cfg_path),
-        "language": lang,
-        "framework": fw,
+        "already_initialized": already_initialized,
+        "language": cfg.language,
+        "framework": cfg.framework,
         "created_directories": created_dirs,
-        "created_files": [
-            str(cfg_path.relative_to(root)),
-            str(search_log.relative_to(root)),
-            str(matrix_path.relative_to(root)),
-            str(protocol_path.relative_to(root)),
-            str(excl_md.relative_to(root)),
-            str(manifest_csv.relative_to(root)),
-            "README.md",
-        ],
+        "created_files": created_files,
+        "preserved_files": preserved_files,
     }
