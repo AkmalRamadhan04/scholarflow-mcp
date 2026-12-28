@@ -21,7 +21,7 @@ ScholarFlow pairs **methodological orchestration** (this skill) with **16 MCP to
 4. **Zero Leakage in Human Co-Coding:** Always generate co-coder sheets via `export_blinded_coder_workbook` so Coder 2 never sees Coder 1's classifications.
 5. **No Submission Without 4-Way PASS:** Run `run_four_way_integrity_audit` before peer-review simulation or journal submission. Do not claim completion while any deterministic check reports `FAIL`.
 6. **Relay Every Warning:** When a tool result contains `warning` or `next_step`, tell the researcher what it says before moving on. In particular, let the researcher decide on each group in `same_title_records` before `reconcile_flow_counts`.
-7. **Screen in Batches:** Call `run_multi_agent_blinded_screening` with `project_dir` and at most 5 records per call, or up to 100 if your client allows tool calls of many minutes. Send the records in `rerun_record_ids` again before you ask the researcher to read them.
+7. **Screen in Batches:** Call `run_multi_agent_blinded_screening` with `project_dir` and at most 5 records per call, or up to 100 if your client allows tool calls of many minutes. Send the records in `rerun_record_ids` again before you ask the researcher to read them. Use the same criteria and a unique `record_id` in every batch, and report totals and AI agreement from `combined`, never from a single batch.
 
 ## Modular Modes
 

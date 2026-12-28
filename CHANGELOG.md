@@ -35,6 +35,7 @@ All notable changes to `scholarflow-mcp` are documented in this file.
   - `rerun_record_ids` lists the records that got no verdict because a model call failed, and `next_step` says what to change before sending them again. Their entry in `human_review_queue` now names the cause, such as `http_429`. Records on which the coders disagreed are never listed for a rerun.
   - The tool description and the cookbook give a batch size: 5 records per call for clients that stop after 60 seconds, up to 100 for clients that allow long calls.
   - With `project_dir`, every run saves its own report (`multi_agent_screening_report.json`, then `_2`, `_3`, ...). Before, each batch replaced the report of the one before it.
+  - `combined` in the result, also saved as `multi_agent_screening_combined.json`, adds up all runs with the same models, questions and criteria: counts, AI agreement, and the records that still need a verdict. The first verdict on a record counts, so screening a disputed record again cannot hide the disagreement. Reports now state their `screening_setup`; runs with other criteria are named in `warning` and left out.
 
 ## [0.2.1] - 2026-12-22
 
