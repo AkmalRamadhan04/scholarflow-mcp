@@ -20,6 +20,7 @@ import math
 import os
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -45,6 +46,13 @@ _MAX_CONNECT_SECONDS = 30.0
 # refill well within it; a longer block, such as a daily quota, ends the waiting at once.
 DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS = 180.0
 _RATE_LIMIT_FALLBACK_WAITS = (15.0, 30.0, 60.0)  # used when a 429 has no usable Retry-After
+_RERUN_HINTS = {
+    "http_429": "wait until the provider's quota has refilled",
+    "truncated_at_max_tokens": "raise `max_tokens`",
+    "timeout": "raise `timeout_seconds`",
+    "http_401": "check `ADAPTION_API_KEY`",
+    "http_403": "check `ADAPTION_API_KEY`",
+}
 USER_AGENT = "ScholarFlowMCP/0.2.1 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 
 _STOPWORDS = frozenset(
@@ -529,6 +537,33 @@ def _call_adaption_chat(
         return None, "malformed_schema"
 
 
+def _rerun_next_step(failures: list[list[str]]) -> str:
+    """Tell the researcher that records without a verdict need another run, and what to change first."""
+    counts = Counter(code for codes in failures for code in codes)
+    listed = ", ".join(f"{code}: {n}" for code, n in sorted(counts.items()))
+    hints = list(dict.fromkeys(_RERUN_HINTS[code] for code in sorted(counts) if code in _RERUN_HINTS))
+    return (
+        f"{len(failures)} record(s) got no verdict because a model call failed ({listed}). They are not "
+        "disagreements, so they do not have to be read by hand yet: call this tool again with only the records in "
+        f"`rerun_record_ids`.{' First ' + ' and '.join(hints) + '.' if hints else ''}"
+    )
+
+
+def _write_new_report(folder: Path, report: dict[str, Any]) -> Path:
+    """Save the report under a free name, so that screening in batches keeps the report of every batch."""
+    text = json.dumps(report, indent=2, ensure_ascii=False)
+    number = 1
+    while True:
+        suffix = "" if number == 1 else f"_{number}"
+        path = folder / f"multi_agent_screening_report{suffix}.json"
+        try:
+            with path.open("x", encoding="utf-8") as handle:
+                handle.write(text)
+            return path
+        except FileExistsError:
+            number += 1
+
+
 def run_multi_agent_blinded_screening(
     candidates: list[dict[str, Any]],
     research_questions: list[str] | None = None,
@@ -562,6 +597,10 @@ def run_multi_agent_blinded_screening(
     - When the provider answers HTTP 429, the call waits as long as `Retry-After` asks and tries again, for at
       most `max_rate_limit_wait_seconds` per model call (0 disables waiting). Records that still get no answer
       are listed in `upstream_errors` as `http_429`; re-run only those once the quota has refilled.
+    - `rerun_record_ids` lists every record without a verdict because a model call failed. Records on which the
+      two coders disagreed are never in it, also when the Adjudicator failed: a second run could hide the
+      disagreement, so those stay with the researcher.
+    - With `project_dir`, each run saves its own report file; earlier reports are never replaced.
     """
     mode_norm = (mode or "adaption").strip().lower()
     if mode_norm not in {"adaption", "lexical_preview"}:
@@ -603,6 +642,8 @@ def run_multi_agent_blinded_screening(
     results: list[dict[str, Any]] = []
     human_review_queue: list[dict[str, Any]] = []
     upstream_errors: list[dict[str, str]] = []
+    rerun_record_ids: list[str] = []
+    rerun_failures: list[list[str]] = []
     paired_decisions_a: list[str] = []
     paired_decisions_b: list[str] = []
 
@@ -677,13 +718,16 @@ def run_multi_agent_blinded_screening(
                 upstream_errors.append({"record_id": rec_id, "agent": "Coder_B", "reason": err_b})
 
             if out_a is None or out_b is None:
+                failures = sorted({err for err in (err_a, err_b) if err})
+                rerun_record_ids.append(rec_id)
+                rerun_failures.append(failures)
                 human_review_queue.append(
                     {
                         "record_id": rec_id,
                         "title": title,
                         "provisional_decision": "NEEDS_HUMAN_REVIEW",
                         "provisional_exclusion_code": "",
-                        "reasons": ["upstream_model_error"],
+                        "reasons": ["upstream_model_error", *failures],
                     }
                 )
                 results.append(
@@ -696,7 +740,10 @@ def run_multi_agent_blinded_screening(
                         "adjudicator": None,
                         "provisional_decision": "NEEDS_HUMAN_REVIEW",
                         "provisional_exclusion_code": "",
-                        "provisional_rationale": "Upstream hosted model call failed; routed to human review without heuristic substitution.",
+                        "provisional_rationale": (
+                            f"No verdict: a hosted model call failed ({', '.join(failures)}). "
+                            "Screen this record again or review it by hand."
+                        ),
                         "requires_human_confirmation": True,
                     }
                 )
@@ -837,6 +884,7 @@ def run_multi_agent_blinded_screening(
         },
         "ai_inter_model_agreement": ai_agreement,
         "human_review_queue": human_review_queue,
+        "rerun_record_ids": rerun_record_ids,
         "flow_reconciliation_handoff": {
             "instructions": (
                 "Inspect `human_review_queue` (advisory review list) with the lead researcher first, then pass "
@@ -861,12 +909,12 @@ def run_multi_agent_blinded_screening(
         "upstream_errors": upstream_errors,
         "results": results,
     }
+    if rerun_failures:
+        report["next_step"] = _rerun_next_step(rerun_failures)
 
     if root is not None:
         tools_dir = cfg.resolve_path(root, "tools_dir") if cfg is not None else (root / "04_Tools")
         tools_dir.mkdir(parents=True, exist_ok=True)
-        report_file = tools_dir / "multi_agent_screening_report.json"
-        report_file.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-        report["report_path"] = str(report_file)
+        report["report_path"] = str(_write_new_report(tools_dir, report))
 
     return report

@@ -54,9 +54,25 @@ Every core workspace, deduplication, Excel DataValidation, blinded human reliabi
 
 1. **Stage 0 (`init_research_project` + optional `search_scholarly_literature`):** Scaffold bilingual (`en` or `id`) folders, `scholarflow.yaml`, and federated database exports.
 2. **Stage 1a (`ingest_and_deduplicate_exports`):** Deduplicate CSV/RIS/BibTeX across 5 SPAR-4-SLR pathways.
-3. **Stage 1c (Optional `run_multi_agent_blinded_screening`):** With researcher consent (`allow_external_api=True`), run blinded multi-agent triage (`Coder_A` ⊥ `Coder_B` + `Adjudicator`), then **review `human_review_queue`** to confirm every provisional exclusion before Stage 1b. Large sets take time: Adaption allows 25 requests per minute, and each record needs two or three. The tool waits when the quota is used up; records that still got no answer are in `upstream_errors` with the reason `http_429` or `truncated_at_max_tokens`, so send only those again.
+3. **Stage 1c (Optional `run_multi_agent_blinded_screening`):** With researcher consent (`allow_external_api=True`), run blinded multi-agent triage (`Coder_A` ⊥ `Coder_B` + `Adjudicator`), then **review `human_review_queue`** to confirm every provisional exclusion before Stage 1b. Screen large sets in batches, see section 4.
 4. **Stage 1b (`reconcile_flow_counts`):** Lock verified 5-pathway flow conservation equations.
 5. **Stage 2 (`fetch_open_access_pdfs` + `build_manual_download_queue`):** Retrieve legal OA PDFs and build clickable manual download sheets.
 6. **Stage 3 & 4 (`route_corpus_files` + `configure_extraction_matrix`):** Route verified PDFs (`PyMuPDF`), create 1-to-1 reading notes, and populate closed-taxonomy ADO–TCM Excel matrices.
 7. **Stage 5 (`export_blinded_coder_workbook` + `compute_interrater_reliability`):** Export zero-leakage **human** co-coder workbooks and compute publication-grade human Cohen's $\kappa$ & PABAK.
 8. **Stage 6–8 (`verify_and_export_bibliography` → `sync_manuscript_snapshot` → `run_four_way_integrity_audit`):** Export clean `.bib`/`.ris`, build 300 DPI figures + synchronized DOCX/MD, and verify `25/25` deterministic 4-way checks (`PASS`).
+
+---
+
+## 4. Screening Large Sets in Batches (Stage 1c)
+
+`run_multi_agent_blinded_screening` screens one record after another and returns when all are done. A record takes about 7 seconds on average. About 1 in 20 needs the Adjudicator, which adds 20 to 75 seconds, and a used-up quota adds a wait of up to a minute. (Measured in December 2026 with the default provider, Adaption, which allowed 25 requests per minute. Other providers differ.)
+
+| Your client | Records per call |
+| :--- | :--- |
+| Stops a tool call after 60 seconds, the default in the official MCP TypeScript SDK | 5 |
+| Allows long calls, such as Claude Code | up to 100 (about 12 minutes) |
+
+- **Pass `project_dir`.** Each call saves its own report in `04_Tools` (`multi_agent_screening_report.json`, then `_2`, `_3`, ...). The server finishes the batch and saves the report even if the client has stopped waiting, so look there before sending a batch again.
+- **Send `rerun_record_ids` again.** These records got no verdict because a model call failed; `next_step` says why and what to change. They do not have to be read by hand yet.
+- **Keep the other queued records for the researcher.** A disagreement between the two coders is never in `rerun_record_ids`, because a second run could hide it.
+- **Add up the batches yourself.** Counts and agreement values in a report cover that call only.
