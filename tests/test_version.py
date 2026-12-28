@@ -38,3 +38,12 @@ def test_requests_name_the_installed_version() -> None:
     assert bibliography._build_user_agent("me@example.org") == (
         f"ScholarFlowMCP/{__version__} (https://github.com/AkmalRamadhan04/scholarflow-mcp; mailto:me@example.org)"
     )
+
+
+def test_readme_links_also_work_on_pypi() -> None:
+    """PyPI shows the README without the repository, so a link such as `docs/architecture.md` is dead there."""
+    links = re.findall(r"\]\(([^)\s]+)\)", (ROOT / "README.md").read_text(encoding="utf-8"))
+    assert [link for link in links if not link.startswith(("https://", "#"))] == []
+    prefix = "https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/"
+    files = [link.removeprefix(prefix) for link in links if link.startswith(prefix)]
+    assert files and [file for file in files if not (ROOT / file).is_file()] == []
