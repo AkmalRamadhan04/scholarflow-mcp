@@ -2,6 +2,12 @@
 
 All notable changes to `scholarflow-mcp` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Clients see why a tool stopped.** Version 2 of the `mcp` library, which `uvx` installs, hid the reason and showed only `Error executing tool ...`. This concerned every message of ScholarFlow, for example "Run `init_research_project` first", "ADAPTION_API_KEY is not set", and the cell of the Flow sheet that holds a formula. Errors that ScholarFlow does not expect still show no text, because it can quote a request with its key; the server log has the details.
+- New messages for a workbook that is damaged or open in another program, a renamed sheet, a `scholarflow.yaml` that cannot be read, and items without `path` or `source_filename`.
+
 ## [0.3.1] - 2026-12-29
 
 ### Fixed
