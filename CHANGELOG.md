@@ -4,7 +4,14 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
 ### Added
+- **Stage 1c screening in batches**, for sets that are too large for one call:
+  - `rerun_record_ids` lists the records that got no verdict because a model call failed, and `next_step` says what to change before sending them again. Their entry in `human_review_queue` now names the cause, such as `http_429`. Records on which the coders disagreed are never listed for a rerun.
+  - The tool description and the cookbook give a batch size: 5 records per call for clients that stop after 60 seconds, up to 100 for clients that allow long calls.
+  - With `project_dir`, every run saves its own report (`multi_agent_screening_report.json`, then `_2`, `_3`, ...). Before, each batch replaced the report of the one before it.
+  - `combined` in the result, also saved as `multi_agent_screening_combined.json`, adds up all runs with the same models, questions and criteria: counts, AI agreement, and the records that still need a verdict. The first verdict on a record counts, so screening a disputed record again cannot hide the disagreement. Reports now state their `screening_setup`; runs with other criteria are left out. While records are found only in such runs, `warning` says `INCOMPLETE TOTALS`, with their number and IDs, and tells the researcher not to use the counts for the flow or a manuscript. The saved summary file has the same warning.
 - **Warnings for choices and counts that were easy to miss** (suggested by the Prelint review of PR #2):
   - `init_research_project` on an existing project returns `ignored_arguments` with the requested and saved value of each argument that was not applied. `language`, `framework`, and `include_ado_tcm` now default to "not given"; new projects still start with `en`, `spar4slr`, and ADO-TCM columns.
   - `ingest_and_deduplicate_exports` always returns `same_title_records`: records that share a title but are counted separately, such as a preprint and its journal version, also when the years differ or one of them was imported earlier.
@@ -32,10 +39,7 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 - **Stage 1c triage respects the provider's rate limit:**
   - On HTTP 429 the call waits as long as `Retry-After` asks and tries again, instead of sending the record straight to human review. The new `max_rate_limit_wait_seconds` (default 180, 0 disables waiting) limits the total wait per model call, and `summary.rate_limit_wait_seconds` reports the time spent waiting.
   - If the quota stays closed longer than that, such as a daily quota, the run stops waiting and sending. The records left are listed in `upstream_errors` as `http_429`, so only those need a new run.
-  - `rerun_record_ids` lists the records that got no verdict because a model call failed, and `next_step` says what to change before sending them again. Their entry in `human_review_queue` now names the cause, such as `http_429`. Records on which the coders disagreed are never listed for a rerun.
-  - The tool description and the cookbook give a batch size: 5 records per call for clients that stop after 60 seconds, up to 100 for clients that allow long calls.
-  - With `project_dir`, every run saves its own report (`multi_agent_screening_report.json`, then `_2`, `_3`, ...). Before, each batch replaced the report of the one before it.
-  - `combined` in the result, also saved as `multi_agent_screening_combined.json`, adds up all runs with the same models, questions and criteria: counts, AI agreement, and the records that still need a verdict. The first verdict on a record counts, so screening a disputed record again cannot hide the disagreement. Reports now state their `screening_setup`; runs with other criteria are left out. While records are found only in such runs, `warning` says `INCOMPLETE TOTALS`, with their number and IDs, and tells the researcher not to use the counts for the flow or a manuscript. The saved summary file has the same warning.
+- **Requests name the installed version:** the `User-Agent` sent to scholarly services and model providers now follows the package version. Before, some requests still said 0.1.0 or 0.2.0.
 
 ## [0.2.1] - 2026-12-22
 

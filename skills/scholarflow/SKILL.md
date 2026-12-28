@@ -2,7 +2,7 @@
 name: scholarflow
 description: "Unified Academic Research & Reproducible Systematic Literature Review (SLR) orchestrator powered by the scholarflow-mcp server. Combines standard academic research stages (FINER scoping, literature synthesis, manuscript preparation, peer-review readiness) with deterministic SPAR-4-SLR / PRISMA 2020 5-pathway reconciliation, legal OA + manual-queue PDF acquisition, non-destructive corpus routing, closed-taxonomy ADO-TCM coding matrices, 100%-blinded human co-coder export & Cohen's Kappa/PABAK calculation, data-driven 300 DPI figure/manuscript synchronization, and 4-way deterministic integrity auditing."
 metadata:
-  version: "0.2.1"
+  version: "0.3.0"
   author: "Akmal Ramadhan"
   mcp_server: "scholarflow-mcp"
   languages: ["en", "id"]

@@ -1,4 +1,4 @@
-# Client Integration Cookbook (`scholarflow-mcp v0.2.1`)
+# Client Integration Cookbook (`scholarflow-mcp v0.3.0`)
 
 Run `scholarflow-mcp` (15 deterministic reproducibility tools + 1 opt-in multi-agent triage tool) across any Model Context Protocol (MCP) client without manual virtual-environment setup using `uvx`.
 

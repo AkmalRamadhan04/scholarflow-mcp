@@ -29,7 +29,7 @@ from typing import Any
 
 import httpx
 
-from scholarflow_mcp.config import DEFAULT_EXCLUSION_CODES, ProjectConfig
+from scholarflow_mcp.config import DEFAULT_EXCLUSION_CODES, USER_AGENT, ProjectConfig
 from scholarflow_mcp.core.screening_reports import (
     combine_reports,
     combined_warning,
@@ -58,7 +58,6 @@ _RERUN_HINTS = {
     "http_401": "check `ADAPTION_API_KEY`",
     "http_403": "check `ADAPTION_API_KEY`",
 }
-USER_AGENT = "ScholarFlowMCP/0.2.1 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 
 _STOPWORDS = frozenset(
     {
