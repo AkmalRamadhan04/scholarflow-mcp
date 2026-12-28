@@ -26,6 +26,9 @@ All notable changes to `scholarflow-mcp` are documented in this file.
   - The integrity audit compares the whole corpus number in the protocol (`N = 5` no longer matches `N = 52`) and checks citations of corporate authors such as "World Bank. (2020)".
   - A missing, non-numeric, `NaN`, or infinite model confidence is sent to human review instead of counting as 0.8 or 1.0.
   - Blank co-coder names fall back to `Coder 2` instead of failing the blinded export.
+- **Stage 1c triage no longer cuts off reasoning models** (found while screening about 2,100 papers):
+  - The default `max_tokens` of `run_multi_agent_blinded_screening` is now 12,000 (was 1,600), and the default `timeout_seconds` is 180 (was 30). With the old limit, 13% of `Coder_A` replies and 16 of 17 Adjudicator replies would run out of tokens before the verdict.
+  - A reply cut off at the limit is reported as `truncated_at_max_tokens` instead of `invalid_json_response`, and a draft verdict inside unfinished reasoning is no longer taken as the model's decision.
 
 ## [0.2.1] - 2026-12-22
 

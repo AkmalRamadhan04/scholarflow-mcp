@@ -31,6 +31,12 @@ DEFAULT_ADAPTION_BASE_URL = "https://api.prod.adaptionlabs.ai/api/v1"
 DEFAULT_CODER_A_MODEL = "qwen-SEA-LION-v5-397b-a17b-plus"
 DEFAULT_CODER_B_MODEL = "deepseek-v4.1-flash-1017"
 DEFAULT_ADJUDICATOR_MODEL = "glm-5.3-flash"
+# The hosted models reason before they answer, and that reasoning counts toward `max_tokens`. Measured on
+# 2026-12-28: Coder_A needs up to ~4,200 tokens and the Adjudicator up to ~7,000 at ~90 tokens/second, so the
+# timeout has to leave room for a full-length answer. The limit is a ceiling: shorter answers cost the same.
+DEFAULT_MAX_TOKENS = 12_000
+DEFAULT_TIMEOUT_SECONDS = 180.0
+_MAX_CONNECT_SECONDS = 30.0
 USER_AGENT = "ScholarFlowMCP/0.2.1 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 
 _STOPWORDS = frozenset(
@@ -440,13 +446,19 @@ def _call_adaption_chat(
     try:
         body = resp.json()
         choices = body.get("choices") or []
-        msg = (choices[0].get("message") or {}) if choices else {}
+        choice = choices[0] if choices else {}
+        msg = choice.get("message") or {}
+        truncated = str(choice.get("finish_reason") or "").strip().lower() == "length"
         content = str(msg.get("content") or "").strip()
-        if not content and msg.get("reasoning_content"):
+        if truncated:
+            # Reasoning cut off at `max_tokens` may hold a draft verdict; only a finished answer counts.
+            if "<think>" in content.lower() and "</think>" not in content.lower():
+                content = ""
+        elif not content and msg.get("reasoning_content"):
             content = str(msg.get("reasoning_content") or "").strip()
         parsed = _extract_json_object(content)
         if parsed is None:
-            return None, "invalid_json_response"
+            return None, "truncated_at_max_tokens" if truncated else "invalid_json_response"
         normalized = _normalize_decision_payload(parsed, taxonomy)
         normalized["model"] = str(body.get("model") or model)
         normalized["source"] = "hosted_llm"
@@ -468,8 +480,8 @@ def run_multi_agent_blinded_screening(
     adjudicate_disagreements: bool = True,
     confidence_review_threshold: float = 0.80,
     project_dir: str | None = None,
-    timeout_seconds: float = 30.0,
-    max_tokens: int = 1600,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> dict[str, Any]:
     """Stage 1c (Opt-In Non-Deterministic AI Triage): Run blinded multi-agent title/abstract triage.
 
@@ -482,6 +494,8 @@ def run_multi_agent_blinded_screening(
     - For offline zero-network keyword preview, pass `mode="lexical_preview"` explicitly.
     - All provisional exclusions, model disagreements, and low-confidence records are queued in
       `human_review_queue` for researcher confirmation before calling `reconcile_flow_counts`.
+    - `max_tokens` covers a model's reasoning and its answer. A reply cut off by it is reported in
+      `upstream_errors` as `truncated_at_max_tokens`; raise `max_tokens` (and `timeout_seconds`) and re-run.
     """
     mode_norm = (mode or "adaption").strip().lower()
     if mode_norm not in {"adaption", "lexical_preview"}:
@@ -526,7 +540,13 @@ def run_multi_agent_blinded_screening(
     paired_decisions_a: list[str] = []
     paired_decisions_b: list[str] = []
 
-    client_ctx = httpx.Client(timeout=timeout_seconds) if mode_norm == "adaption" else None
+    client_ctx = (
+        httpx.Client(
+            timeout=httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, _MAX_CONNECT_SECONDS))
+        )
+        if mode_norm == "adaption"
+        else None
+    )
     try:
         for idx, cand in enumerate(candidates, start=1):
             rec_id = str(cand.get("record_id") or cand.get("study_code") or f"R{idx:04d}").strip()

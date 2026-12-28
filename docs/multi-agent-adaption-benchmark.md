@@ -34,5 +34,6 @@ Evaluated live against `https://api.prod.adaptionlabs.ai/api/v1/chat/completions
 | `SLR-04` | EN — Qualitative legal history without valuation sample/model | `EXCLUDE` (`E2`) | `EXCLUDE` (`E2`) | Yes | `EXCLUDE` (`E2`, queued in `human_review_queue`) |
 
 - **Latency:** `13.08 s` across `8` live hosted reasoning completions (`~1.64 s` / call at `max_tokens = 1600`).
+- **Token limit since 2026-12-28:** harder records need more reasoning than this smoke test. In a live screening run, `Coder_A` used a median of about `800` and up to `4,200` completion tokens (13% of replies above `1,600`), and the Adjudicator `1,500` to `7,000` at about `90` tokens per second. The defaults are therefore `max_tokens = 12000` and `timeout_seconds = 180`; replies that are still cut off appear in `upstream_errors` as `truncated_at_max_tokens`.
 - **AI Inter-Model Agreement (`is_human_interrater_reliability: False`):** `100.0%` (`Kappa = 1.0000`, `PABAK = 1.0000`).
 - **Automated Test Suite:** `30/30` `pytest` suites passing (`0` ruff warnings, `0` secret leaks).
