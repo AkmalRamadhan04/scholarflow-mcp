@@ -2,11 +2,14 @@
 
 All notable changes to `scholarflow-mcp` are documented in this file.
 
-## [Unreleased]
+## [0.3.2] - 2026-12-29
 
 ### Fixed
 - **Clients see why a tool stopped.** Version 2 of the `mcp` library, which `uvx` installs, hid the reason and showed only `Error executing tool ...`. This concerned every message of ScholarFlow, for example "Run `init_research_project` first", "ADAPTION_API_KEY is not set", and the cell of the Flow sheet that holds a formula. Errors that ScholarFlow does not expect still show no text, because it can quote a request with its key; the server log has the details.
 - New messages for a workbook that is damaged or open in another program, a renamed sheet, a `scholarflow.yaml` that cannot be read, and items without `path` or `source_filename`.
+
+### Known issue
+- `route_corpus_files` moves files one by one. When a later item in the list is wrong, the files before it have already been moved, and the error does not say so. No file is lost.
 
 ## [0.3.1] - 2026-12-29
 
@@ -36,7 +39,7 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 - The install instructions use the PyPI package (`uvx scholarflow-mcp`) and say how to update or keep a version.
 
 ### Known issue
-- With version 2 of the `mcp` library, which `uvx` installs, clients see only `Error executing tool ...` when a tool stops, not the reason (for example the cell with a formula). 0.3.0 has the same problem. To see the reason, start the server with `uvx --with "mcp<2" scholarflow-mcp@0.3.1`.
+- With version 2 of the `mcp` library, which `uvx` installs, clients see only `Error executing tool ...` when a tool stops, not the reason (for example the cell with a formula). 0.3.0 has the same problem. To see the reason, start the server with `uvx --with "mcp<2" scholarflow-mcp@0.3.1`. Fixed in 0.3.2.
 
 ## [0.3.0] - 2026-12-28
 
