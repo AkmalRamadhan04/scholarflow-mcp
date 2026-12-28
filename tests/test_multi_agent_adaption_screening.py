@@ -612,6 +612,7 @@ def test_combined_summary_adds_up_batches_and_fills_in_reruns(
     combined = third["combined"]
     assert combined["summary"] == {
         "total_records": 5,
+        "left_out_records_count": 0,
         "provisional_included_count": 2,
         "provisional_excluded_count": 3,
         "unresolved_count": 0,
@@ -647,7 +648,12 @@ def test_combined_summary_does_not_mix_criteria_or_records(
     other = _batch(monkeypatch, batch_project, {"B2": INC}, research_questions=["RQ9: Something else?"])
     assert other["combined"]["reports_combined"] == ["multi_agent_screening_report_2.json"]
     assert other["combined"]["reports_not_combined"] == ["multi_agent_screening_report.json"]
-    assert "Not in `combined`: multi_agent_screening_report.json" in other["warning"]
+    assert other["combined"]["left_out_record_ids"] == ["B1"]
+    assert other["combined"]["summary"]["left_out_records_count"] == 1
+    assert "INCOMPLETE TOTALS: `combined` counts 1 record(s) and leaves out 1 record(s) (B1)" in other["warning"]
+    assert "do not state them (multi_agent_screening_report.json)" in other["warning"]
+    saved = json.loads(Path(other["combined"]["path"]).read_text(encoding="utf-8"))
+    assert saved["warning"] == other["warning"]
 
     (tools / "multi_agent_screening_report_3.json").write_text("{broken", encoding="utf-8")
     (tools / "multi_agent_screening_report_4.json").write_text('{"results": []}', encoding="utf-8")
@@ -655,9 +661,30 @@ def test_combined_summary_does_not_mix_criteria_or_records(
     combined = same_id["combined"]
     assert combined["reports_combined"] == ["multi_agent_screening_report.json", "multi_agent_screening_report_5.json"]
     assert len(combined["reports_not_combined"]) == 3
+    assert combined["unreadable_reports"] == ["multi_agent_screening_report_3.json"]
+    assert "may be incomplete: 1 report(s) cannot be read (multi_agent_screening_report_3.json)" in same_id["warning"]
+    assert combined["left_out_record_ids"] == ["B2"]
     assert combined["summary"]["total_records"] == 2
     assert combined["shared_record_ids"] == ["B1"]
     assert "stand for different titles (B1)" in same_id["warning"]
+
+
+def test_totals_are_complete_once_the_whole_set_is_screened_with_the_new_criteria(
+    batch_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a change of criteria the warning stays until every record has been screened again, and then stops."""
+    new = {"research_questions": ["RQ1: The corrected question?"]}
+    _batch(monkeypatch, batch_project, {"B1": INC, "B2": EXC, "B3": INC})
+    part = _batch(monkeypatch, batch_project, {"B1": INC, "B2": INC}, **new)
+    assert part["combined"]["left_out_record_ids"] == ["B3"]
+    assert "INCOMPLETE TOTALS" in part["warning"]
+
+    whole = _batch(monkeypatch, batch_project, {"B3": EXC}, **new)
+    assert whole["combined"]["reports_not_combined"] == ["multi_agent_screening_report.json"]
+    assert whole["combined"]["summary"]["total_records"] == 3
+    assert whole["combined"]["left_out_record_ids"] == []
+    assert "warning" not in whole
+    assert json.loads(Path(whole["combined"]["path"]).read_text(encoding="utf-8"))["warning"] is None
 
 
 def test_reports_are_read_in_the_order_they_were_written(tmp_path: Path) -> None:

@@ -880,7 +880,7 @@ def run_multi_agent_blinded_screening(
                 "researcher-confirmed `excluded_title_abstract` and `candidates_passing_ta` counts to Stage 1b "
                 "`reconcile_flow_counts(project_dir, counts_override=...)`. Counts here cover this call only; for a "
                 "set screened in batches with `project_dir`, start from `combined`, which adds up all runs with the "
-                "same criteria."
+                "same criteria, unless `warning` says that its totals are incomplete."
             ),
             "methods_disclosure_template": (
                 f"Initial title-and-abstract triage used blinded dual-model screening ({coder_a_model} and "

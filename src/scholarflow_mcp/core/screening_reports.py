@@ -61,31 +61,40 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
 
     The first verdict on a record stands. A later run only fills in records whose model call had failed;
     otherwise screening a record again could replace a disagreement with a chance agreement.
+
+    `left_out_record_ids` lists the records found only in runs with another setup. The totals do not have them.
     """
     rows: dict[tuple[str, str], dict[str, Any]] = {}
     combined_files: list[str] = []
     other_files: list[str] = []
+    unreadable_files: list[str] = []
+    other_keys: dict[tuple[str, str], None] = {}  # a dict keeps the order
     repeated: list[str] = []
     for path in _saved_reports(folder):
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             same_setup = saved.get("screening_setup") == setup
-            results = [(str(row["record_id"]), str(row["title"]), row) for row in saved["results"]]
+            results = [
+                ((str(row["record_id"]), " ".join(str(row["title"]).casefold().split())), row)
+                for row in saved["results"]
+            ]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             other_files.append(path.name)
+            unreadable_files.append(path.name)
             continue
         if not same_setup:
             other_files.append(path.name)
+            other_keys.update(dict.fromkeys(key for key, _ in results))
             continue
         combined_files.append(path.name)
-        for record_id, title, row in results:
-            key = (record_id, " ".join(title.casefold().split()))
+        for key, row in results:
             if key not in rows or (not _has_verdict(rows[key]) and _has_verdict(row)):
                 rows[key] = {**row, "report": path.name}
             elif _has_verdict(row):
-                repeated.append(record_id)
+                repeated.append(key[0])
 
     records = list(rows.values())
+    left_out = [record_id for record_id, title in other_keys if (record_id, title) not in rows]
     titles_per_id = Counter(record_id for record_id, _ in rows)
     pairs = [(r["coder_a"]["decision"], r["coder_b"]["decision"]) for r in records if r.get("agreed") is not None]
 
@@ -95,8 +104,10 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
     combined: dict[str, Any] = {
         "reports_combined": combined_files,
         "reports_not_combined": other_files,
+        "unreadable_reports": unreadable_files,
         "summary": {
             "total_records": len(records),
+            "left_out_records_count": len(left_out),
             "provisional_included_count": count("INCLUDE"),
             "provisional_excluded_count": count("EXCLUDE"),
             "unresolved_count": count("NEEDS_HUMAN_REVIEW"),
@@ -106,9 +117,11 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
         },
         "ai_inter_model_agreement": summarize_ai_agreement([a for a, _ in pairs], [b for _, b in pairs]),
         "rerun_record_ids": [r["record_id"] for r in records if not _has_verdict(r)],
+        "left_out_record_ids": left_out,
         "repeated_record_ids": sorted(set(repeated)),
         "shared_record_ids": sorted(record_id for record_id, n in titles_per_id.items() if n > 1),
     }
+    warning = combined_warning(combined)
     table = [
         {
             key: r.get(key)
@@ -127,7 +140,11 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
     target = folder / COMBINED_REPORT_NAME
     draft = target.with_suffix(f".{os.getpid()}.tmp")
     draft.write_text(
-        json.dumps({**combined, "screening_setup": setup, "records": table}, indent=2, ensure_ascii=False),
+        json.dumps(
+            {"warning": warning or None, **combined, "screening_setup": setup, "records": table},
+            indent=2,
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
     try:
@@ -138,24 +155,36 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
     return {"path": str(target), **combined}
 
 
+def _first_five(names: list[str]) -> str:
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+
 def combined_warning(combined: dict[str, Any]) -> str:
     """Say what could make the combined counts wrong; empty when nothing does."""
     parts = []
-    if combined["shared_record_ids"]:
+    if left_out := combined["left_out_record_ids"]:
+        readable = [name for name in combined["reports_not_combined"] if name not in combined["unreadable_reports"]]
         parts.append(
-            f"{len(combined['shared_record_ids'])} record ID(s) stand for different titles "
-            f"({', '.join(combined['shared_record_ids'][:5])}). They are counted as separate records; give every "
-            "record its own `record_id` in all batches."
+            f"INCOMPLETE TOTALS: `combined` counts {combined['summary']['total_records']} record(s) and leaves out "
+            f"{len(left_out)} record(s) ({_first_five(left_out)}) that were screened only with other models, "
+            f"questions or criteria, or in reports that do not state them ({_first_five(readable)}). If they belong "
+            "to this set, do not use these totals for `reconcile_flow_counts` or a manuscript; screen the whole set "
+            "with exactly the same models, questions and criteria."
         )
-    if combined["repeated_record_ids"]:
+    if unreadable := combined["unreadable_reports"]:
         parts.append(
-            f"{len(combined['repeated_record_ids'])} record(s) were screened again although they had a verdict "
-            f"({', '.join(combined['repeated_record_ids'][:5])}). The first verdict counts."
+            f"The totals in `combined` may be incomplete: {len(unreadable)} report(s) cannot be read "
+            f"({_first_five(unreadable)})."
         )
-    if combined["reports_not_combined"]:
+    if shared := combined["shared_record_ids"]:
         parts.append(
-            f"Not in `combined`: {', '.join(combined['reports_not_combined'][:5])}"
-            f"{' and more' if len(combined['reports_not_combined']) > 5 else ''}. These reports used other models, "
-            "questions or criteria, do not state them, or cannot be read."
+            f"{len(shared)} record ID(s) stand for different titles ({_first_five(shared)}). They are counted as "
+            "separate records, so the totals are too high if only a title was corrected. Give every record its own "
+            "`record_id` in all batches."
+        )
+    if repeated := combined["repeated_record_ids"]:
+        parts.append(
+            f"{len(repeated)} record(s) were screened again although they had a verdict ({_first_five(repeated)}). "
+            "The first verdict counts."
         )
     return " ".join(parts)
