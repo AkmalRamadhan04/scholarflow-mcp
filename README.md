@@ -5,9 +5,9 @@
 [![CI](https://github.com/AkmalRamadhan04/scholarflow-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AkmalRamadhan04/scholarflow-mcp/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![MCP Compatible](https://img.shields.io/badge/MCP-FastMCP%20Server-1F4E78.svg)](https://modelcontextprotocol.io/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/LICENSE)
 
-> **Bahasa Indonesia?** Read [README.id.md](README.id.md).
+> **Bahasa Indonesia?** Read [README.id.md](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/README.id.md).
 
 **ScholarFlow MCP** bridges the gap between prompt-driven AI research assistants and **journal-ready, audit-grade academic reproducibility**. Built with the official Python MCP SDK (`FastMCP`) and bundled with a portable Agent Skill (`skills/scholarflow/SKILL.md`), it gives AI agents (Antigravity, Claude Desktop/Code, Cursor) **16 MCP tools** (**15 deterministic reproducibility tools** + **1 opt-in multi-agent title/abstract triage tool** with mandatory human review queues) that keep your federated literature discovery, physical PDFs, screening logs, closed-taxonomy coding matrices, blinded human inter-rater reliability worksheets, BibTeX/RIS files, 300 DPI figures, and Word/Markdown manuscripts **100% synchronized**.
 
@@ -156,19 +156,19 @@ All tests run on a **100% synthetic demo dataset** (`examples/synthetic_demo/`) 
 
 ## Documentation
 
-- [Architecture & 4-Way Integrity Design](docs/architecture.md)
-- [Workflow Comparison: Standard AI Skills vs. ScholarFlow MCP](docs/workflow-comparison.md)
-- [Stage 1c Multi-Agent Triage Benchmark & Safeguards](docs/multi-agent-adaption-benchmark.md)
-- [Client Integration Cookbook (`uvx`, Antigravity, Claude, Cursor)](docs/client-integration-cookbook.md)
-- [Agent Skill Specification](skills/scholarflow/SKILL.md)
-- [Dokumentasi Bahasa Indonesia](README.id.md)
+- [Architecture & 4-Way Integrity Design](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/docs/architecture.md)
+- [Workflow Comparison: Standard AI Skills vs. ScholarFlow MCP](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/docs/workflow-comparison.md)
+- [Stage 1c Multi-Agent Triage Benchmark & Safeguards](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/docs/multi-agent-adaption-benchmark.md)
+- [Client Integration Cookbook (`uvx`, Antigravity, Claude, Cursor)](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/docs/client-integration-cookbook.md)
+- [Agent Skill Specification](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/skills/scholarflow/SKILL.md)
+- [Dokumentasi Bahasa Indonesia](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/README.id.md)
 
 ---
 
 ## Author & License
 
 Created by **Akmal Ramadhan** ([@AkmalRamadhan04](https://github.com/AkmalRamadhan04)).  
-Released under the [MIT License](LICENSE).
+Released under the [MIT License](https://github.com/AkmalRamadhan04/scholarflow-mcp/blob/main/LICENSE).
 
 ```bibtex
 @software{ramadhan2026scholarflow,
