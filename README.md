@@ -69,7 +69,7 @@ uvx scholarflow-mcp
 This runs the release from [PyPI](https://pypi.org/project/scholarflow-mcp/). `uvx` keeps using the version it downloaded first:
 
 - **Update:** run `uvx scholarflow-mcp@latest` once.
-- **Keep one version for a whole review:** write the version in the command and in your client configuration, for example `scholarflow-mcp@0.3.1`.
+- **Keep one version for a whole review:** write the version in the command and in your client configuration, for example `scholarflow-mcp@0.3.2`.
 - **Try unreleased code from `main`:** `uvx --from git+https://github.com/AkmalRamadhan04/scholarflow-mcp scholarflow-mcp`.
 
 ### Option 2: Install from Source with `uv`
@@ -178,6 +178,6 @@ Released under the [MIT License](https://github.com/AkmalRamadhan04/scholarflow-
   title   = {ScholarFlow MCP: Unified Academic Research and Reproducible SLR MCP Server},
   year    = {2026},
   url     = {https://github.com/AkmalRamadhan04/scholarflow-mcp},
-  version = {0.3.1}
+  version = {0.3.2}
 }
 ```
