@@ -54,7 +54,7 @@ Every core workspace, deduplication, Excel DataValidation, blinded human reliabi
 
 1. **Stage 0 (`init_research_project` + optional `search_scholarly_literature`):** Scaffold bilingual (`en` or `id`) folders, `scholarflow.yaml`, and federated database exports.
 2. **Stage 1a (`ingest_and_deduplicate_exports`):** Deduplicate CSV/RIS/BibTeX across 5 SPAR-4-SLR pathways.
-3. **Stage 1c (Optional `run_multi_agent_blinded_screening`):** With researcher consent (`allow_external_api=True`), run blinded multi-agent triage (`Coder_A` ⊥ `Coder_B` + `Adjudicator`), then **review `human_review_queue`** to confirm every provisional exclusion before Stage 1b.
+3. **Stage 1c (Optional `run_multi_agent_blinded_screening`):** With researcher consent (`allow_external_api=True`), run blinded multi-agent triage (`Coder_A` ⊥ `Coder_B` + `Adjudicator`), then **review `human_review_queue`** to confirm every provisional exclusion before Stage 1b. Large sets take time: Adaption allows 25 requests per minute, and each record needs two or three. The tool waits when the quota is used up; records that still got no answer are in `upstream_errors` with the reason `http_429` or `truncated_at_max_tokens`, so send only those again.
 4. **Stage 1b (`reconcile_flow_counts`):** Lock verified 5-pathway flow conservation equations.
 5. **Stage 2 (`fetch_open_access_pdfs` + `build_manual_download_queue`):** Retrieve legal OA PDFs and build clickable manual download sheets.
 6. **Stage 3 & 4 (`route_corpus_files` + `configure_extraction_matrix`):** Route verified PDFs (`PyMuPDF`), create 1-to-1 reading notes, and populate closed-taxonomy ADO–TCM Excel matrices.

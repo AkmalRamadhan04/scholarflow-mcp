@@ -29,6 +29,9 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 - **Stage 1c triage no longer cuts off reasoning models** (found while screening about 2,100 papers):
   - The default `max_tokens` of `run_multi_agent_blinded_screening` is now 12,000 (was 1,600), and the default `timeout_seconds` is 180 (was 30). With the old limit, 13% of `Coder_A` replies and 16 of 17 Adjudicator replies would run out of tokens before the verdict.
   - A reply cut off at the limit is reported as `truncated_at_max_tokens` instead of `invalid_json_response`, and a draft verdict inside unfinished reasoning is no longer taken as the model's decision.
+- **Stage 1c triage respects the provider's rate limit:**
+  - On HTTP 429 the call waits as long as `Retry-After` asks and tries again, instead of sending the record straight to human review. The new `max_rate_limit_wait_seconds` (default 180, 0 disables waiting) limits the total wait per model call, and `summary.rate_limit_wait_seconds` reports the time spent waiting.
+  - If the quota stays closed longer than that, such as a daily quota, the run stops waiting and sending. The records left are listed in `upstream_errors` as `http_429`, so only those need a new run.
 
 ## [0.2.1] - 2026-12-22
 

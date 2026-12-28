@@ -19,6 +19,10 @@ import json
 import math
 import os
 import re
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +41,10 @@ DEFAULT_ADJUDICATOR_MODEL = "glm-5.3-flash"
 DEFAULT_MAX_TOKENS = 12_000
 DEFAULT_TIMEOUT_SECONDS = 180.0
 _MAX_CONNECT_SECONDS = 30.0
+# Longest total wait per model call when the provider answers HTTP 429. Per-minute quotas (Adaption: 25 requests)
+# refill well within it; a longer block, such as a daily quota, ends the waiting at once.
+DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS = 180.0
+_RATE_LIMIT_FALLBACK_WAITS = (15.0, 30.0, 60.0)  # used when a 429 has no usable Retry-After
 USER_AGENT = "ScholarFlowMCP/0.2.1 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 
 _STOPWORDS = frozenset(
@@ -407,6 +415,57 @@ def _build_adjudicator_messages(
     ]
 
 
+def _retry_after_seconds(resp: httpx.Response) -> float | None:
+    """Read `Retry-After` as seconds (number or HTTP date); None when it is missing or unusable."""
+    raw = resp.headers.get("Retry-After", "").strip()
+    try:
+        seconds = float(raw)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(raw)
+        except (TypeError, ValueError):
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        seconds = (when - datetime.now(UTC)).total_seconds()
+    return max(seconds, 1.0) if math.isfinite(seconds) else None
+
+
+@dataclass
+class _RateLimitGate:
+    """Shared by all model calls of one run, so that a 429 holds back the calls after it too."""
+
+    max_wait_per_call: float
+    waited_seconds: float = 0.0
+    _blocked_until: float = 0.0
+    _gave_up: bool = False
+
+    def post(self, client: httpx.Client, url: str, **kwargs: Any) -> httpx.Response | None:
+        """POST, waiting and retrying on HTTP 429. Returns None if the quota stays closed past the allowed wait.
+
+        After one call has used up its wait, later calls no longer wait: they are skipped while the provider's
+        block lasts, and the first accepted request restores normal waiting.
+        """
+        allowance = 0.0 if self._gave_up else max(0.0, self.max_wait_per_call)
+        refusals = 0
+        while True:
+            pause = self._blocked_until - time.monotonic()
+            if pause > 0:
+                if pause > allowance:
+                    self._gave_up = True
+                    return None
+                time.sleep(pause)
+                allowance -= pause
+                self.waited_seconds += pause
+            resp = client.post(url, **kwargs)
+            if resp.status_code != 429:
+                self._gave_up = False
+                return resp
+            fallback = _RATE_LIMIT_FALLBACK_WAITS[min(refusals, len(_RATE_LIMIT_FALLBACK_WAITS) - 1)]
+            self._blocked_until = time.monotonic() + (_retry_after_seconds(resp) or fallback)
+            refusals += 1
+
+
 def _call_adaption_chat(
     client: httpx.Client,
     endpoint: str,
@@ -416,6 +475,7 @@ def _call_adaption_chat(
     messages: list[dict[str, str]],
     taxonomy: dict[str, str],
     max_tokens: int,
+    gate: _RateLimitGate,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Execute one per-host isolated OpenAI-compatible chat completion."""
     target_url = httpx.URL(endpoint)
@@ -434,12 +494,14 @@ def _call_adaption_chat(
         "max_tokens": max(256, int(max_tokens)),
     }
     try:
-        resp = client.post(endpoint, headers=headers, json=payload)
+        resp = gate.post(client, endpoint, headers=headers, json=payload)
     except httpx.TimeoutException:
         return None, "timeout"
     except httpx.HTTPError:
         return None, "network_error"
 
+    if resp is None:
+        return None, "http_429"
     if resp.status_code != 200:
         return None, f"http_{resp.status_code}"
 
@@ -482,6 +544,7 @@ def run_multi_agent_blinded_screening(
     project_dir: str | None = None,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    max_rate_limit_wait_seconds: float = DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS,
 ) -> dict[str, Any]:
     """Stage 1c (Opt-In Non-Deterministic AI Triage): Run blinded multi-agent title/abstract triage.
 
@@ -496,6 +559,9 @@ def run_multi_agent_blinded_screening(
       `human_review_queue` for researcher confirmation before calling `reconcile_flow_counts`.
     - `max_tokens` covers a model's reasoning and its answer. A reply cut off by it is reported in
       `upstream_errors` as `truncated_at_max_tokens`; raise `max_tokens` (and `timeout_seconds`) and re-run.
+    - When the provider answers HTTP 429, the call waits as long as `Retry-After` asks and tries again, for at
+      most `max_rate_limit_wait_seconds` per model call (0 disables waiting). Records that still get no answer
+      are listed in `upstream_errors` as `http_429`; re-run only those once the quota has refilled.
     """
     mode_norm = (mode or "adaption").strip().lower()
     if mode_norm not in {"adaption", "lexical_preview"}:
@@ -540,6 +606,7 @@ def run_multi_agent_blinded_screening(
     paired_decisions_a: list[str] = []
     paired_decisions_b: list[str] = []
 
+    gate = _RateLimitGate(max_wait_per_call=max_rate_limit_wait_seconds)
     client_ctx = (
         httpx.Client(
             timeout=httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, _MAX_CONNECT_SECONDS))
@@ -589,7 +656,7 @@ def run_multi_agent_blinded_screening(
                 taxonomy,
             )
             out_a, err_a = _call_adaption_chat(
-                client_ctx, endpoint, allowed_host, api_key, coder_a_model, msgs_a, taxonomy, max_tokens
+                client_ctx, endpoint, allowed_host, api_key, coder_a_model, msgs_a, taxonomy, max_tokens, gate
             )
             if err_a:
                 upstream_errors.append({"record_id": rec_id, "agent": "Coder_A", "reason": err_a})
@@ -604,7 +671,7 @@ def run_multi_agent_blinded_screening(
                 taxonomy,
             )
             out_b, err_b = _call_adaption_chat(
-                client_ctx, endpoint, allowed_host, api_key, coder_b_model, msgs_b, taxonomy, max_tokens
+                client_ctx, endpoint, allowed_host, api_key, coder_b_model, msgs_b, taxonomy, max_tokens, gate
             )
             if err_b:
                 upstream_errors.append({"record_id": rec_id, "agent": "Coder_B", "reason": err_b})
@@ -658,6 +725,7 @@ def run_multi_agent_blinded_screening(
                     msgs_adj,
                     taxonomy,
                     max_tokens,
+                    gate,
                 )
                 if adj_out is None:
                     upstream_errors.append(
@@ -765,6 +833,7 @@ def run_multi_agent_blinded_screening(
             "disagreements_count": disagreements_count,
             "adjudicated_count": adjudicated_count,
             "upstream_errors_count": len(upstream_errors),
+            "rate_limit_wait_seconds": round(gate.waited_seconds, 1),
         },
         "ai_inter_model_agreement": ai_agreement,
         "human_review_queue": human_review_queue,
