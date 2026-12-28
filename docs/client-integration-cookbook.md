@@ -1,4 +1,4 @@
-# Client Integration Cookbook (`scholarflow-mcp v0.3.0`)
+# Client Integration Cookbook (`scholarflow-mcp v0.3.1`)
 
 Run `scholarflow-mcp` (15 deterministic reproducibility tools + 1 opt-in multi-agent triage tool) across any Model Context Protocol (MCP) client without manual virtual-environment setup using `uvx`.
 
@@ -30,7 +30,7 @@ claude mcp add scholarflow -- uvx scholarflow-mcp
 
 ### Versions
 
-`uvx` keeps using the version it downloaded first. Run `uvx scholarflow-mcp@latest` once to update. To keep one version for a whole review, use for example `scholarflow-mcp@0.3.0` in the configuration.
+`uvx` keeps using the version it downloaded first. Run `uvx scholarflow-mcp@latest` once to update. To keep one version for a whole review, use for example `scholarflow-mcp@0.3.1` in the configuration.
 
 ---
 
