@@ -29,6 +29,9 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 ### Changed
 - The install instructions use the PyPI package (`uvx scholarflow-mcp`) and say how to update or keep a version.
 
+### Known issue
+- With version 2 of the `mcp` library, which `uvx` installs, clients see only `Error executing tool ...` when a tool stops, not the reason (for example the cell with a formula). 0.3.0 has the same problem. To see the reason, start the server with `uvx --with "mcp<2" scholarflow-mcp@0.3.1`.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
