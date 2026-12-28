@@ -491,3 +491,63 @@ def test_retry_after_accepts_http_dates() -> None:
     when = format_datetime(datetime.now(UTC) + timedelta(seconds=90), usegmt=True)
     seconds = screening._retry_after_seconds(httpx.Response(429, headers={"Retry-After": when}))
     assert seconds is not None and 80 < seconds <= 90
+
+
+def _reply(decision: str) -> httpx.Response:
+    verdict = {
+        "decision": decision,
+        "exclusion_code": "" if decision == "INCLUDE" else "X_TOPIC",
+        "confidence": 0.9,
+        "rationale": "Checked.",
+    }
+    return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(verdict)}}]})
+
+
+def test_rerun_list_holds_failed_calls_but_never_disagreements(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Q0: both coders agree. Q1: cut-off reply. Q2: coders disagree, Adjudicator fails. Q3, Q4: quota used up."""
+
+    def handler(req: httpx.Request, _clock: FakeClock) -> httpx.Response:
+        body = json.loads(req.content)
+        model = body["model"]
+        prompt = json.dumps(body["messages"])
+        if "Record_ID: Q3" in prompt:
+            return httpx.Response(429, headers={"Retry-After": "3600"})
+        if "Record_ID: Q1" in prompt and model == screening.DEFAULT_CODER_A_MODEL:
+            return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
+        if "Record_ID: Q2" in prompt:
+            if model == screening.DEFAULT_ADJUDICATOR_MODEL:
+                return httpx.Response(500)
+            return _reply("INCLUDE" if model == screening.DEFAULT_CODER_A_MODEL else "EXCLUDE")
+        return _reply("INCLUDE")
+
+    res, _, _ = _screen_with_quota(monkeypatch, handler, records=5)
+    assert res["rerun_record_ids"] == ["Q1", "Q3", "Q4"]
+    reasons = {q["record_id"]: q["reasons"] for q in res["human_review_queue"]}
+    assert reasons["Q1"] == ["upstream_model_error", "truncated_at_max_tokens"]
+    assert "inter_model_disagreement" in reasons["Q2"] and "adjudicator_error" in reasons["Q2"]
+    assert reasons["Q3"] == reasons["Q4"] == ["upstream_model_error", "http_429"]
+
+    step = res["next_step"]
+    assert "3 record(s)" in step and "http_429: 2, truncated_at_max_tokens: 1" in step
+    assert "quota has refilled" in step and "raise `max_tokens`" in step
+
+
+def test_complete_run_has_an_empty_rerun_list_and_no_next_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    res, _, _ = _screen_with_quota(monkeypatch, lambda _r, _c: _reply("INCLUDE"), records=2)
+    assert res["rerun_record_ids"] == []
+    assert "next_step" not in res
+
+
+def test_each_batch_keeps_its_own_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    proj = tmp_path / "slr"
+    scaffold.init_research_project(str(proj), "Batches", language="en")
+    paths = []
+    for records in (1, 2, 3):
+        res, _, _ = _screen_with_quota(
+            monkeypatch, lambda _r, _c: _reply("INCLUDE"), records=records, project_dir=str(proj)
+        )
+        paths.append(Path(res["report_path"]))
+    assert [p.name for p in paths] == [f"multi_agent_screening_report{s}.json" for s in ("", "_2", "_3")]
+    saved = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
+    assert [r["summary"]["total_candidates"] for r in saved] == [1, 2, 3]
+    assert all("rerun_record_ids" in r for r in saved)
