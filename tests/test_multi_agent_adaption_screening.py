@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 from pathlib import Path
@@ -299,3 +300,79 @@ def test_adaption_upstream_error_routes_to_human_review_without_heuristic_fallba
     assert res["ai_inter_model_agreement"] is None
     assert SENTINEL_ADAPTION_SECRET not in serialized
     assert SENTINEL_ADAPTION_SECRET not in caplog.text
+
+
+VERDICT = json.dumps({"decision": "INCLUDE", "exclusion_code": "", "confidence": 0.9, "rationale": "Draft or final."})
+
+
+def _screen_one(monkeypatch: pytest.MonkeyPatch, choice: dict, **kwargs) -> tuple[dict, list[httpx.Request]]:
+    monkeypatch.setenv("ADAPTION_API_KEY", SENTINEL_ADAPTION_SECRET)
+    monkeypatch.setenv("ADAPTION_BASE_URL", "https://api.prod.adaptionlabs.ai/api/v1")
+    captured = install_mock_httpx(monkeypatch, lambda _r: httpx.Response(200, json={"choices": [choice]}))
+    res = screening.run_multi_agent_blinded_screening(
+        candidates=SAMPLE_CANDIDATES[:1],
+        research_questions=SAMPLE_RQS,
+        inclusion_criteria=SAMPLE_INCLUSION,
+        exclusion_codes=SAMPLE_TAXONOMY,
+        allow_external_api=True,
+        **kwargs,
+    )
+    return res, captured
+
+
+def test_default_limits_leave_room_for_reasoning_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The longest observed reply used ~7,000 tokens at ~90 tokens/second; 1,600 tokens and 30 s cut it off."""
+    res, captured = _screen_one(monkeypatch, {"finish_reason": "stop", "message": {"content": VERDICT}})
+    assert res["results"][0]["provisional_decision"] == "INCLUDE"
+
+    sent_limit = json.loads(captured[0].content)["max_tokens"]
+    timeouts = captured[0].extensions["timeout"]
+    assert sent_limit >= 10_000
+    assert timeouts["read"] >= sent_limit / 90
+    assert timeouts["connect"] == 30.0  # an unreachable host still fails quickly
+
+    core = inspect.signature(screening.run_multi_agent_blinded_screening).parameters
+    tool = inspect.signature(server.run_multi_agent_blinded_screening).parameters
+    for name in ("max_tokens", "timeout_seconds"):
+        assert tool[name].default == core[name].default
+
+    _, captured = _screen_one(
+        monkeypatch,
+        {"finish_reason": "stop", "message": {"content": VERDICT}},
+        max_tokens=2000,
+        timeout_seconds=5.0,
+    )
+    assert json.loads(captured[0].content)["max_tokens"] == 2000
+    assert captured[0].extensions["timeout"]["read"] == captured[0].extensions["timeout"]["connect"] == 5.0
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"content": "", "reasoning_content": f"Maybe {VERDICT} but the sample is"},
+        {"content": f"<think>Maybe {VERDICT} but the sample is"},
+        {"content": VERDICT[:40]},
+    ],
+    ids=["reasoning_field", "open_think_block", "half_answer"],
+)
+def test_truncated_reply_is_reported_and_never_read_as_a_verdict(
+    monkeypatch: pytest.MonkeyPatch, message: dict
+) -> None:
+    res, _ = _screen_one(monkeypatch, {"finish_reason": "length", "message": message})
+    assert res["results"][0]["provisional_decision"] == "NEEDS_HUMAN_REVIEW"
+    assert {e["reason"] for e in res["upstream_errors"]} == {"truncated_at_max_tokens"}
+    assert [q["record_id"] for q in res["human_review_queue"]] == ["R0001"]
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"finish_reason": "length", "message": {"content": f"<think>Done.</think>{VERDICT} Further notes on"}},
+        {"finish_reason": "stop", "message": {"content": "", "reasoning_content": VERDICT}},
+    ],
+    ids=["finished_answer_then_cut", "finished_answer_in_reasoning_field"],
+)
+def test_finished_answers_are_still_accepted(monkeypatch: pytest.MonkeyPatch, choice: dict) -> None:
+    res, _ = _screen_one(monkeypatch, choice)
+    assert res["results"][0]["provisional_decision"] == "INCLUDE"
+    assert res["upstream_errors"] == []
