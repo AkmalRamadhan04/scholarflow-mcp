@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from scholarflow_mcp import server
-from scholarflow_mcp.core import scaffold, screening
+from scholarflow_mcp.core import scaffold, screening, screening_reports
 from tests.conftest import install_mock_httpx
 
 SENTINEL_ADAPTION_SECRET = "sk-test-adaption-secret-never-leak-999"
@@ -551,3 +551,128 @@ def test_each_batch_keeps_its_own_report(tmp_path: Path, monkeypatch: pytest.Mon
     saved = [json.loads(p.read_text(encoding="utf-8")) for p in paths]
     assert [r["summary"]["total_candidates"] for r in saved] == [1, 2, 3]
     assert all("rerun_record_ids" in r for r in saved)
+
+
+def _batch(monkeypatch: pytest.MonkeyPatch, proj: Path, verdicts: dict[str, tuple[str, str] | None], **kwargs) -> dict:
+    """Screen one batch. `verdicts` maps a record to the answers of Coder A and B; None makes the calls fail."""
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        prompt = json.dumps(body["messages"])
+        answers = next(v for rec, v in verdicts.items() if f"Record_ID: {rec}\\n" in prompt)
+        if answers is None:
+            return httpx.Response(500)
+        return _reply(answers[1] if body["model"] == screening.DEFAULT_CODER_B_MODEL else answers[0])
+
+    monkeypatch.setenv("ADAPTION_API_KEY", SENTINEL_ADAPTION_SECRET)
+    monkeypatch.setenv("ADAPTION_BASE_URL", "https://api.prod.adaptionlabs.ai/api/v1")
+    install_mock_httpx(monkeypatch, handler)
+    options = {
+        "research_questions": SAMPLE_RQS,
+        "inclusion_criteria": SAMPLE_INCLUSION,
+        "exclusion_codes": SAMPLE_TAXONOMY,
+        "titles": {},
+        **kwargs,
+    }
+    titles = options.pop("titles")
+    return screening.run_multi_agent_blinded_screening(
+        candidates=[
+            {**SAMPLE_CANDIDATES[0], "record_id": rec, "title": titles.get(rec, f"Study {rec}")} for rec in verdicts
+        ],
+        allow_external_api=True,
+        project_dir=str(proj),
+        **options,
+    )
+
+
+@pytest.fixture
+def batch_project(tmp_path: Path) -> Path:
+    proj = tmp_path / "slr"
+    scaffold.init_research_project(str(proj), "Batches", language="en")
+    return proj
+
+
+INC, EXC = ("INCLUDE", "INCLUDE"), ("EXCLUDE", "EXCLUDE")
+
+
+def test_combined_summary_adds_up_batches_and_fills_in_reruns(
+    batch_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _batch(monkeypatch, batch_project, {"B1": INC, "B2": EXC, "B3": None})
+    assert first["combined"]["summary"]["total_records"] == 3
+    assert first["combined"]["rerun_record_ids"] == ["B3"]
+    assert "warning" not in first
+
+    second = _batch(monkeypatch, batch_project, {"B4": ("EXCLUDE", "INCLUDE"), "B5": INC})
+    assert second["rerun_record_ids"] == []
+    assert "1 record(s) from earlier batches still have no verdict" in second["next_step"]
+
+    third = _batch(monkeypatch, batch_project, {"B3": EXC})
+    assert third["summary"]["total_candidates"] == 1
+    combined = third["combined"]
+    assert combined["summary"] == {
+        "total_records": 5,
+        "provisional_included_count": 2,
+        "provisional_excluded_count": 3,
+        "unresolved_count": 0,
+        "needs_human_review_count": 3,
+        "disagreements_count": 1,
+        "adjudicated_count": 1,
+    }
+    assert combined["rerun_record_ids"] == combined["repeated_record_ids"] == combined["shared_record_ids"] == []
+    agreement = combined["ai_inter_model_agreement"]
+    assert (agreement["n"], agreement["percent_agreement"]) == (5, 80.0)
+    assert agreement["is_human_interrater_reliability"] is False
+    assert "warning" not in third and "next_step" not in third
+
+    saved = json.loads(Path(combined["path"]).read_text(encoding="utf-8"))
+    assert {r["record_id"]: r["report"] for r in saved["records"]}["B3"] == "multi_agent_screening_report_3.json"
+    assert list(Path(combined["path"]).parent.glob("*.tmp")) == []
+
+
+def test_combined_summary_keeps_the_first_verdict(batch_project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Screening a disputed record again must not turn the disagreement into an agreement."""
+    _batch(monkeypatch, batch_project, {"B1": ("EXCLUDE", "INCLUDE"), "B2": INC})
+    again = _batch(monkeypatch, batch_project, {"B1": INC, "B2": None})
+    assert again["combined"]["summary"]["disagreements_count"] == 1
+    assert again["combined"]["repeated_record_ids"] == ["B1"]
+    assert again["combined"]["rerun_record_ids"] == []  # B2 already had a verdict
+    assert "The first verdict counts" in again["warning"]
+
+
+def test_combined_summary_does_not_mix_criteria_or_records(
+    batch_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = Path(_batch(monkeypatch, batch_project, {"B1": INC})["report_path"]).parent
+    other = _batch(monkeypatch, batch_project, {"B2": INC}, research_questions=["RQ9: Something else?"])
+    assert other["combined"]["reports_combined"] == ["multi_agent_screening_report_2.json"]
+    assert other["combined"]["reports_not_combined"] == ["multi_agent_screening_report.json"]
+    assert "Not in `combined`: multi_agent_screening_report.json" in other["warning"]
+
+    (tools / "multi_agent_screening_report_3.json").write_text("{broken", encoding="utf-8")
+    (tools / "multi_agent_screening_report_4.json").write_text('{"results": []}', encoding="utf-8")
+    same_id = _batch(monkeypatch, batch_project, {"B1": EXC}, titles={"B1": "A different paper"})
+    combined = same_id["combined"]
+    assert combined["reports_combined"] == ["multi_agent_screening_report.json", "multi_agent_screening_report_5.json"]
+    assert len(combined["reports_not_combined"]) == 3
+    assert combined["summary"]["total_records"] == 2
+    assert combined["shared_record_ids"] == ["B1"]
+    assert "stand for different titles (B1)" in same_id["warning"]
+
+
+def test_reports_are_read_in_the_order_they_were_written(tmp_path: Path) -> None:
+    written = [screening_reports.write_new_report(tmp_path, {}) for _ in range(11)]
+    assert written[-1].name == "multi_agent_screening_report_11.json"
+    assert screening_reports._saved_reports(tmp_path) == written
+
+
+def test_locked_summary_file_does_not_lose_the_run(batch_project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*_args: object) -> None:
+        raise PermissionError("file is open elsewhere")
+
+    monkeypatch.setattr(screening_reports.os, "replace", locked)
+    res = _batch(monkeypatch, batch_project, {"B1": INC})
+    assert res["results"][0]["provisional_decision"] == "INCLUDE"
+    assert Path(res["report_path"]).exists()
+    assert "combined" not in res and "could not be written" in res["warning"]
+    assert list(Path(res["report_path"]).parent.glob("*.tmp")) == []

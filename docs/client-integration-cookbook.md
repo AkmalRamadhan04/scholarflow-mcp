@@ -75,4 +75,6 @@ Every core workspace, deduplication, Excel DataValidation, blinded human reliabi
 - **Pass `project_dir`.** Each call saves its own report in `04_Tools` (`multi_agent_screening_report.json`, then `_2`, `_3`, ...). The server finishes the batch and saves the report even if the client has stopped waiting, so look there before sending a batch again.
 - **Send `rerun_record_ids` again.** These records got no verdict because a model call failed; `next_step` says why and what to change. They do not have to be read by hand yet.
 - **Keep the other queued records for the researcher.** A disagreement between the two coders is never in `rerun_record_ids`, because a second run could hide it.
-- **Add up the batches yourself.** Counts and agreement values in a report cover that call only.
+- **Take totals from `combined`.** The counts and agreement values of a call cover that call only. With `project_dir`, the result also has `combined`: the totals of all saved runs with the same models, questions and criteria, also written to `multi_agent_screening_combined.json`. That file is rebuilt after every run, so do not edit it.
+- **Keep criteria and record IDs the same in all batches.** Runs with other wording are not mixed in; `warning` names them. Give every record its own `record_id`, because records without one are numbered from `R0001` again in each call.
+- **The first verdict on a record counts.** Screening it again only fills in a verdict that was missing. `combined.repeated_record_ids` lists records that were screened again without need.

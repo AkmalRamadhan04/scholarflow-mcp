@@ -30,7 +30,12 @@ from typing import Any
 import httpx
 
 from scholarflow_mcp.config import DEFAULT_EXCLUSION_CODES, ProjectConfig
-from scholarflow_mcp.core.reliability import cohens_kappa_and_pabak
+from scholarflow_mcp.core.screening_reports import (
+    combine_reports,
+    combined_warning,
+    summarize_ai_agreement,
+    write_new_report,
+)
 
 DEFAULT_ADAPTION_BASE_URL = "https://api.prod.adaptionlabs.ai/api/v1"
 DEFAULT_CODER_A_MODEL = "qwen-SEA-LION-v5-397b-a17b-plus"
@@ -549,21 +554,6 @@ def _rerun_next_step(failures: list[list[str]]) -> str:
     )
 
 
-def _write_new_report(folder: Path, report: dict[str, Any]) -> Path:
-    """Save the report under a free name, so that screening in batches keeps the report of every batch."""
-    text = json.dumps(report, indent=2, ensure_ascii=False)
-    number = 1
-    while True:
-        suffix = "" if number == 1 else f"_{number}"
-        path = folder / f"multi_agent_screening_report{suffix}.json"
-        try:
-            with path.open("x", encoding="utf-8") as handle:
-                handle.write(text)
-            return path
-        except FileExistsError:
-            number += 1
-
-
 def run_multi_agent_blinded_screening(
     candidates: list[dict[str, Any]],
     research_questions: list[str] | None = None,
@@ -600,7 +590,8 @@ def run_multi_agent_blinded_screening(
     - `rerun_record_ids` lists every record without a verdict because a model call failed. Records on which the
       two coders disagreed are never in it, also when the Adjudicator failed: a second run could hide the
       disagreement, so those stay with the researcher.
-    - With `project_dir`, each run saves its own report file; earlier reports are never replaced.
+    - With `project_dir`, each run saves its own report file; earlier reports are never replaced. `combined`
+      adds up all saved runs with the same models, questions and criteria, for sets screened in batches.
     """
     mode_norm = (mode or "adaption").strip().lower()
     if mode_norm not in {"adaption", "lexical_preview"}:
@@ -840,18 +831,7 @@ def run_multi_agent_blinded_screening(
     disagreements_count = sum(1 for r in results if r.get("agreed") is False)
     adjudicated_count = sum(1 for r in results if r.get("adjudicator") is not None)
 
-    ai_agreement: dict[str, Any] | None = None
-    if mode_norm == "adaption" and paired_decisions_a:
-        raw_irr = cohens_kappa_and_pabak(paired_decisions_a, paired_decisions_b)
-        ai_agreement = {
-            **raw_irr,
-            "is_human_interrater_reliability": False,
-            "reporting_warning": (
-                "AI-vs-AI inter-model triage agreement only. Do NOT report as human inter-rater reliability "
-                "in a manuscript Methods section; use Stage 5a/5b (export_blinded_coder_workbook + "
-                "compute_interrater_reliability) for blinded human co-coder reliability."
-            ),
-        }
+    ai_agreement = summarize_ai_agreement(paired_decisions_a, paired_decisions_b)
 
     report: dict[str, Any] = {
         "status": "ok",
@@ -869,6 +849,15 @@ def run_multi_agent_blinded_screening(
             if mode_norm == "adaption"
             else {"preview": "caller_criteria_lexical_preview"}
         ),
+        "screening_setup": {
+            "mode": mode_norm,
+            "models": [coder_a_model, coder_b_model, adjudicator_model if adjudicate_disagreements else "disabled"]
+            if mode_norm == "adaption"
+            else [],
+            "research_questions": rqs,
+            "inclusion_criteria": inc,
+            "exclusion_codes": taxonomy,
+        },
         "blinded_isolation_verified": mode_norm == "adaption",
         "untrusted_input_sandboxed": True,
         "summary": {
@@ -889,7 +878,9 @@ def run_multi_agent_blinded_screening(
             "instructions": (
                 "Inspect `human_review_queue` (advisory review list) with the lead researcher first, then pass "
                 "researcher-confirmed `excluded_title_abstract` and `candidates_passing_ta` counts to Stage 1b "
-                "`reconcile_flow_counts(project_dir, counts_override=...)`."
+                "`reconcile_flow_counts(project_dir, counts_override=...)`. Counts here cover this call only; for a "
+                "set screened in batches with `project_dir`, start from `combined`, which adds up all runs with the "
+                "same criteria."
             ),
             "methods_disclosure_template": (
                 f"Initial title-and-abstract triage used blinded dual-model screening ({coder_a_model} and "
@@ -915,6 +906,22 @@ def run_multi_agent_blinded_screening(
     if root is not None:
         tools_dir = cfg.resolve_path(root, "tools_dir") if cfg is not None else (root / "04_Tools")
         tools_dir.mkdir(parents=True, exist_ok=True)
-        report["report_path"] = str(_write_new_report(tools_dir, report))
+        report["report_path"] = str(write_new_report(tools_dir, report))
+        try:
+            combined = combine_reports(tools_dir, report["screening_setup"])
+        except OSError as exc:  # a finished run must not be lost because the summary file is locked
+            report["warning"] = (
+                f"This run is saved in `report_path`, but the combined summary could not be written "
+                f"({type(exc).__name__}). The next run writes it again."
+            )
+            return report
+        report["combined"] = combined
+        if warning := combined_warning(combined):
+            report["warning"] = warning
+        if combined["rerun_record_ids"] and "next_step" not in report:
+            report["next_step"] = (
+                f"{len(combined['rerun_record_ids'])} record(s) from earlier batches still have no verdict; screen "
+                "the records in `combined.rerun_record_ids` again."
+            )
 
     return report

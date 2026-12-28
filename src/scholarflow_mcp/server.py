@@ -156,7 +156,7 @@ def run_multi_agent_blinded_screening(
     max_tokens: int = screening.DEFAULT_MAX_TOKENS,
     max_rate_limit_wait_seconds: float = screening.DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS,
 ) -> str:
-    """Stage 1c (Opt-In Non-Deterministic AI Triage): Blinded multi-agent title/abstract triage over OpenAI-compatible HTTPS endpoints (default: Adaption SEA-LION v5 + DeepSeek V4.1 Flash + GLM-5.3 Flash) with explicit `allow_external_api=True` consent, `human_review_queue` for all exclusions, and AI-only agreement warning. Takes about 7 seconds per record: send at most 5 records per call if your client stops tool calls after 60 seconds, or up to 100 if it allows long calls, and pass `project_dir` so that every batch is saved. Records in `rerun_record_ids` got no verdict; send only those again."""
+    """Stage 1c (Opt-In Non-Deterministic AI Triage): Blinded multi-agent title/abstract triage over OpenAI-compatible HTTPS endpoints (default: Adaption SEA-LION v5 + DeepSeek V4.1 Flash + GLM-5.3 Flash) with explicit `allow_external_api=True` consent, `human_review_queue` for all exclusions, and AI-only agreement warning. Takes about 7 seconds per record: send at most 5 records per call if your client stops tool calls after 60 seconds, or up to 100 if it allows long calls, and pass `project_dir` so that every batch is saved and added up in `combined`. Records in `rerun_record_ids` got no verdict; send only those again."""
     return _as_json(
         screening.run_multi_agent_blinded_screening(
             candidates=candidates,
