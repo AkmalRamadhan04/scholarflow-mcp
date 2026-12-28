@@ -2,7 +2,7 @@
 
 All notable changes to `scholarflow-mcp` are documented in this file.
 
-## [Unreleased]
+## [0.3.1] - 2026-12-29
 
 ### Fixed
 - **Stage 1c triage** (`run_multi_agent_blinded_screening`):
