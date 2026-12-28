@@ -37,9 +37,11 @@ Saat memanggil `init_research_project` dengan parameter `language="id"`, Scholar
 ## Instalasi Cepat
 
 ```bash
-# Jalankan langsung via uvx dari GitHub
-uvx --from git+https://github.com/AkmalRamadhan04/scholarflow-mcp scholarflow-mcp
+# Jalankan langsung via uvx dari PyPI
+uvx scholarflow-mcp
 ```
+
+`uvx` terus memakai versi yang pertama kali diunduh. Untuk memperbarui, jalankan `uvx scholarflow-mcp@latest` sekali. Supaya satu tinjauan memakai versi yang sama dari awal sampai akhir, tulis versinya, misalnya `scholarflow-mcp@0.3.0`.
 
 Konfigurasi di **Google Antigravity** (`mcp_config.json`), **Claude Desktop**, atau **Cursor**:
 
@@ -48,11 +50,7 @@ Konfigurasi di **Google Antigravity** (`mcp_config.json`), **Claude Desktop**, a
   "mcpServers": {
     "scholarflow": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/AkmalRamadhan04/scholarflow-mcp",
-        "scholarflow-mcp"
-      ]
+      "args": ["scholarflow-mcp"]
     }
   }
 }

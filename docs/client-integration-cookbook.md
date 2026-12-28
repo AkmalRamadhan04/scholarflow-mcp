@@ -13,11 +13,7 @@ Run `scholarflow-mcp` (15 deterministic reproducibility tools + 1 opt-in multi-a
   "mcpServers": {
     "scholarflow": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/AkmalRamadhan04/scholarflow-mcp",
-        "scholarflow-mcp"
-      ],
+      "args": ["scholarflow-mcp"],
       "env": {
         "SCHOLARFLOW_MAILTO": "researcher@university.edu"
       }
@@ -29,8 +25,12 @@ Run `scholarflow-mcp` (15 deterministic reproducibility tools + 1 opt-in multi-a
 ### Claude Code CLI
 
 ```bash
-claude mcp add scholarflow -- uvx --from git+https://github.com/AkmalRamadhan04/scholarflow-mcp scholarflow-mcp
+claude mcp add scholarflow -- uvx scholarflow-mcp
 ```
+
+### Versions
+
+`uvx` keeps using the version it downloaded first. Run `uvx scholarflow-mcp@latest` once to update. To keep one version for a whole review, use for example `scholarflow-mcp@0.3.0` in the configuration.
 
 ---
 

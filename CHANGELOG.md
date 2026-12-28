@@ -4,6 +4,9 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The install instructions use the PyPI package (`uvx scholarflow-mcp`) and say how to update or keep a version.
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
