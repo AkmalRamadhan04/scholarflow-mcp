@@ -12,7 +12,7 @@ import httpx
 import openpyxl
 import pymupdf
 
-from scholarflow_mcp.config import ProjectConfig
+from scholarflow_mcp.config import USER_AGENT, ProjectConfig
 from scholarflow_mcp.core.excel_utils import LINK_FONT, style_sheet
 
 CAPTCHA_MARKERS = (
@@ -25,7 +25,6 @@ CAPTCHA_MARKERS = (
     "attention required! | cloudflare",
 )
 
-USER_AGENT = "ScholarFlowMCP/0.1.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 DEFAULT_JINA_READER_BASE_URL = "https://r.jina.ai"
 DEFAULT_TABSTACK_BASE_URL = "https://api.tabstack.ai/v1"
 _NON_BYPASSABLE_HTTP_STATUSES = {401, 403, 429}

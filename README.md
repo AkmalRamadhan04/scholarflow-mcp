@@ -176,6 +176,6 @@ Released under the [MIT License](LICENSE).
   title   = {ScholarFlow MCP: Unified Academic Research and Reproducible SLR MCP Server},
   year    = {2026},
   url     = {https://github.com/AkmalRamadhan04/scholarflow-mcp},
-  version = {0.2.0}
+  version = {0.3.0}
 }
 ```

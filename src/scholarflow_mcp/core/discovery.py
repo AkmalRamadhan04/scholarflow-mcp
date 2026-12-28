@@ -12,9 +12,8 @@ from typing import Any
 
 import httpx
 
+from scholarflow_mcp.config import USER_AGENT
 from scholarflow_mcp.core.records import compute_title_similarity, normalize_doi, normalize_title
-
-USER_AGENT = "ScholarFlowMCP/0.2.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 
 
 def _clean_secret(val: str | None) -> str:

@@ -8,7 +8,10 @@ from typing import Any
 
 import yaml
 
+from scholarflow_mcp import __version__
+
 CONFIG_FILENAME = "scholarflow.yaml"
+USER_AGENT = f"ScholarFlowMCP/{__version__} (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 
 
 def resolve_inside(folder: Path, name: str) -> Path:

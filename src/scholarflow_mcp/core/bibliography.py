@@ -12,10 +12,9 @@ from typing import Any
 import httpx
 import openpyxl
 
-from scholarflow_mcp.config import ProjectConfig
+from scholarflow_mcp.config import USER_AGENT, ProjectConfig
 from scholarflow_mcp.core.records import normalize_doi
 
-USER_AGENT = "ScholarFlowMCP/0.2.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; academic-slr)"
 _RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
@@ -42,7 +41,7 @@ def _resolve_mailto(
 
 def _build_user_agent(mailto: str) -> str:
     if mailto:
-        return f"ScholarFlowMCP/0.2.0 (https://github.com/AkmalRamadhan04/scholarflow-mcp; mailto:{mailto})"
+        return USER_AGENT.replace("academic-slr", f"mailto:{mailto}")
     return USER_AGENT
 
 
