@@ -233,7 +233,7 @@ def test_resending_excluded_studies_does_not_duplicate_them(proj: Path) -> None:
 
     res = coding.configure_extraction_matrix(str(proj), excluded_studies=[EXCLUDED, no_id])
 
-    assert res["total_excluded_fulltext"] == 1  # rows without Record_ID were never counted
+    assert res["total_excluded_fulltext"] == 2
     assert [r["Title"] for r in _excluded(proj)] == ["Editorial Note", "Without ID"]
 
 
@@ -357,6 +357,9 @@ def test_audit_survives_a_reference_without_an_author_name(
         '"confidence": "high",',
         '"confidence": "",',
         '"confidence": null,',
+        '"confidence": 55,',  # a percentage must not count as certainty
+        '"confidence": 1.7,',
+        '"confidence": -2,',
         "",
     ],
 )
@@ -384,7 +387,7 @@ def test_usable_model_confidence_is_unchanged() -> None:
         payload = {"decision": "INCLUDE", "confidence": value, "rationale": "ok"}
         return screening._normalize_decision_payload(payload, {"E1": "E1: x"})["confidence"]
 
-    assert [conf(v) for v in (0.93, 1.7, -2, "0.5")] == [0.93, 1.0, 0.0, 0.5]
+    assert [conf(v) for v in (0.93, 1, 0, "0.5")] == [0.93, 1.0, 0.0, 0.5]
 
 
 # =============================================================================

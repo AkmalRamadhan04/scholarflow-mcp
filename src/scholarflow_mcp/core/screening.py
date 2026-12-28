@@ -15,6 +15,7 @@ Architectural & Methodological Contract:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -30,6 +31,7 @@ from typing import Any
 import httpx
 
 from scholarflow_mcp.config import DEFAULT_EXCLUSION_CODES, USER_AGENT, ProjectConfig
+from scholarflow_mcp.core.records import normalize_doi
 from scholarflow_mcp.core.screening_reports import (
     combine_reports,
     combined_warning,
@@ -170,50 +172,76 @@ def _validate_adaption_endpoint(base_url: str) -> tuple[str, str]:
     return endpoint, host
 
 
-def _extract_json_object(raw_text: str) -> dict[str, Any] | None:
-    """Extract the first valid JSON object from an LLM response (tolerant of reasoning blocks or fences)."""
-    if not raw_text:
-        return None
-    stripped = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, flags=re.DOTALL | re.IGNORECASE)
-    candidates = [fence_match.group(1)] if fence_match else []
-
-    start = stripped.find("{")
+def _json_objects(text: str) -> list[tuple[int, int, dict[str, Any]]]:
+    """Find the outermost JSON objects in a reply, each with its start and end position."""
+    decoder = json.JSONDecoder()
+    found: list[tuple[int, int, dict[str, Any]]] = []
+    start = text.find("{")
     while start != -1:
-        depth = 0
-        in_str = False
-        esc = False
-        for idx in range(start, len(stripped)):
-            ch = stripped[idx]
-            if in_str:
-                if esc:
-                    esc = False
-                elif ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-            else:
-                if ch == '"':
-                    in_str = True
-                elif ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        candidates.append(stripped[start : idx + 1])
-                        break
-        start = stripped.find("{", start + 1)
-        if len(candidates) >= 5:
-            break
-
-    for cand in candidates:
         try:
-            obj = json.loads(cand)
-            if isinstance(obj, dict):
-                return obj
-        except ValueError:
+            obj, end = decoder.raw_decode(text, start)
+        except (ValueError, RecursionError):
+            start = text.find("{", start + 1)
             continue
-    return None
+        found.append((start, end, obj))
+        start = text.find("{", end)
+    return found
+
+
+def _read_verdict(
+    raw_text: str, *, truncated: bool, only_reasoning: bool = False
+) -> tuple[dict[str, Any] | None, bool]:
+    """Return the JSON verdict of a reply (tolerant of reasoning blocks or fences) and whether it is settled.
+
+    A model may write a draft before its final answer, so the last verdict counts. The verdict is not settled,
+    and a person has to look at the record, when an earlier one in the same reply says something else, when it
+    stands in reasoning that never ended, or when more text follows in a reply that was cut off or has only
+    reasoning. In a cut-off reply, a verdict that follows other text may be a draft and is not used.
+    """
+    text = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    objects = _json_objects(text)
+    # Reasoning may also end without having been opened. A tag quoted inside a rationale ends nothing.
+    answer_start = max(
+        (
+            m.end()
+            for m in re.finditer(r"</think>", text, flags=re.IGNORECASE)
+            if not any(start < m.start() < end for start, end, _ in objects)
+        ),
+        default=0,
+    )
+    objects = [found for found in objects if found[0] >= answer_start]
+    verdicts = [found for found in objects if "decision" in found[2]]
+    if not verdicts:
+        return (None if truncated or not objects else objects[0][2]), True
+    text_before = text[answer_start : verdicts[0][0]]
+    text_after = text[verdicts[-1][1] :].strip("` \r\n\t")
+    changed = len({_decision_of(obj) for _, _, obj in verdicts} - {""}) > 1
+    if truncated and (changed or re.sub(r"```(?:json)?", "", text_before, flags=re.IGNORECASE).strip()):
+        return None, True
+    unfinished = "<think>" in text_before.lower() or (bool(text_after) and (truncated or only_reasoning))
+    return verdicts[-1][2], not (changed or unfinished)
+
+
+def _decision_of(raw_obj: dict[str, Any]) -> str:
+    """Read the decision field as INCLUDE or EXCLUDE; empty when it is neither."""
+    raw_dec = str(raw_obj.get("decision") or "").strip().upper()
+    if raw_dec in {"INCLUDE", "INCLUDED", "PASS", "YES", "ACCEPT"}:
+        return "INCLUDE"
+    if raw_dec in {"EXCLUDE", "EXCLUDED", "REJECT", "NO", "FAIL"}:
+        return "EXCLUDE"
+    return ""
+
+
+def _record_id_of(candidate: dict[str, Any]) -> str:
+    """Return the caller's ID, or one made from the record itself so that it is the same in every batch."""
+    given = str(candidate.get("record_id") or candidate.get("study_code") or "").strip()
+    if given:
+        return given
+    identity = normalize_doi(candidate.get("doi"))
+    if not identity:
+        fields = (str(candidate.get(k) or "") for k in ("title", "year", "authors", "venue", "abstract"))
+        identity = "|".join(" ".join(field.casefold().split())[:300] for field in fields)
+    return f"AUTO-{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:10].upper()}"
 
 
 def _normalize_decision_payload(
@@ -221,13 +249,9 @@ def _normalize_decision_payload(
     taxonomy: dict[str, str],
 ) -> dict[str, Any]:
     """Validate model JSON fields against closed SPAR-4-SLR screening schema."""
-    raw_dec = str(raw_obj.get("decision") or "").strip().upper()
-    if raw_dec in {"INCLUDE", "INCLUDED", "PASS", "YES", "ACCEPT"}:
-        decision = "INCLUDE"
-    elif raw_dec in {"EXCLUDE", "EXCLUDED", "REJECT", "NO", "FAIL"}:
-        decision = "EXCLUDE"
-    else:
-        raise ValueError(f"Invalid screening decision value: {raw_dec!r}")
+    decision = _decision_of(raw_obj)
+    if not decision:
+        raise ValueError(f"Invalid screening decision value: {raw_obj.get('decision')!r}")
 
     default_excl = next(iter(taxonomy.keys()))
     raw_code = str(raw_obj.get("exclusion_code") or "").strip().upper()
@@ -239,11 +263,12 @@ def _normalize_decision_payload(
 
     try:
         conf = float(raw_obj.get("confidence"))
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         conf = math.nan
-    # A missing, non-numeric, NaN or infinite confidence is unusable: 0.0 routes the record to human review
-    conf_reported = math.isfinite(conf)
-    conf = round(max(0.0, min(1.0, conf)), 3) if conf_reported else 0.0
+    # A missing, non-numeric or NaN confidence is unusable, and so is one outside 0-1: 55 may mean 55%, not
+    # certainty. 0.0 routes the record to human review.
+    conf_reported = 0.0 <= conf <= 1.0
+    conf = round(conf, 3) if conf_reported else 0.0
 
     rationale = str(raw_obj.get("rationale") or raw_obj.get("adjudication_rationale") or "").strip()
     if not rationale:
@@ -528,16 +553,19 @@ def _call_adaption_chat(
             # Reasoning cut off at `max_tokens` may hold a draft verdict; only a finished answer counts.
             if "<think>" in content.lower() and "</think>" not in content.lower():
                 content = ""
-        elif not content and msg.get("reasoning_content"):
+        only_reasoning = not truncated and not content
+        if only_reasoning:
             content = str(msg.get("reasoning_content") or "").strip()
-        parsed = _extract_json_object(content)
+        parsed, settled = _read_verdict(content, truncated=truncated, only_reasoning=only_reasoning)
         if parsed is None:
             return None, "truncated_at_max_tokens" if truncated else "invalid_json_response"
         normalized = _normalize_decision_payload(parsed, taxonomy)
+        normalized["verdict_settled"] = settled
         normalized["model"] = str(body.get("model") or model)
         normalized["source"] = "hosted_llm"
         return normalized, None
-    except (KeyError, IndexError, TypeError, ValueError):
+    except (AttributeError, KeyError, IndexError, RecursionError, TypeError, ValueError):
+        # Whatever shape the reply has, it may only cost this one record, never the finished ones.
         return None, "malformed_schema"
 
 
@@ -589,6 +617,9 @@ def run_multi_agent_blinded_screening(
     - `rerun_record_ids` lists every record without a verdict because a model call failed. Records on which the
       two coders disagreed are never in it, also when the Adjudicator failed: a second run could hide the
       disagreement, so those stay with the researcher.
+    - A record without `record_id` or `study_code` gets an `AUTO-...` ID made from its DOI, or else from its title,
+      year, authors, venue and abstract. The ID is the same in every batch as long as those fields are.
+    - When one reply holds two different verdicts, the last one counts and the record goes to human review.
     - With `project_dir`, each run saves its own report file; earlier reports are never replaced. `combined`
       adds up all saved runs with the same models, questions and criteria, for sets screened in batches.
     """
@@ -646,8 +677,8 @@ def run_multi_agent_blinded_screening(
         else None
     )
     try:
-        for idx, cand in enumerate(candidates, start=1):
-            rec_id = str(cand.get("record_id") or cand.get("study_code") or f"R{idx:04d}").strip()
+        for cand in candidates:
+            rec_id = _record_id_of(cand)
             title = str(cand.get("title") or "").strip()
 
             if mode_norm == "lexical_preview":
@@ -791,6 +822,8 @@ def run_multi_agent_blinded_screening(
                 review_reasons.append("provisional_exclusion_requires_human_signoff")
             if not all(o["confidence_reported"] for o in (out_a, out_b, adj_out) if o is not None):
                 review_reasons.append("confidence_missing_or_invalid")
+            if not all(o["verdict_settled"] for o in (out_a, out_b, adj_out) if o is not None):
+                review_reasons.append("verdict_changed_or_cut_off_within_reply")
             if min_conf < confidence_review_threshold:
                 review_reasons.append(f"confidence_below_{confidence_review_threshold:.2f}")
 
@@ -857,6 +890,7 @@ def run_multi_agent_blinded_screening(
             "inclusion_criteria": inc,
             "exclusion_codes": taxonomy,
         },
+        "confidence_review_threshold": confidence_review_threshold if mode_norm == "adaption" else None,
         "blinded_isolation_verified": mode_norm == "adaption",
         "untrusted_input_sandboxed": True,
         "summary": {

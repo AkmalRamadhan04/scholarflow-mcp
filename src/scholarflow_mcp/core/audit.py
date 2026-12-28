@@ -11,9 +11,52 @@ import openpyxl
 from docx import Document
 
 from scholarflow_mcp.config import ProjectConfig
+from scholarflow_mcp.core.coding import is_excluded_study
 from scholarflow_mcp.core.corpus import check_pdf_readability
 from scholarflow_mcp.core.excel_utils import detect_unsafe_inline_validations
 from scholarflow_mcp.core.records import reconcile_flow_counts
+
+
+def _is_cited(name: str, year: str, sentences: list[str]) -> bool:
+    """True when the prose cites this author and year together in one sentence.
+
+    A corporate author counts by its whole name or its initials ("World Health Organization", "WHO"). The last
+    word alone ("bank") is only enough directly before the year, as in "Hadi (2004)" for "Sutrisno Hadi".
+    """
+    # Without initials: "J. Smith" and "Smith J" are both cited as "Smith"
+    words = [w for w in name.split() if not w.endswith(".") and not re.fullmatch(r"(?:[A-Z]-?){1,2}", w)]
+    words = words or name.split()
+    acronym = "".join(w[0] for w in words if w[0].isupper())
+    whole_name = r"\s+".join(map(re.escape, words))
+    author = re.compile(rf"(?<!\w){whole_name}(?!\w)", re.IGNORECASE)
+    published = re.compile(rf"\b{year}[a-z]?\b")
+    last_word_and_year = re.compile(
+        rf"(?<!\w){re.escape(words[-1])}(?:['’]s)?(?:,?\s+(?:et\s+al|dkk)\.?)?[,\s]*[(\[]?\s*"
+        rf"(?:\d{{4}}[a-z]?[,;]\s*)*{year}[a-z]?\b",
+        re.IGNORECASE,
+    )
+
+    def cites(sentence: str) -> bool:
+        for m in last_word_and_year.finditer(sentence):
+            # "Asian Development Bank (2020)" does not cite "World Bank": the name there is a longer one
+            longer_name = re.search(r"\S.*[\s(][^\W\d_a-z][\w-]*\s+$", sentence[: m.start()])
+            if not longer_name:
+                return True
+        authors = list(author.finditer(sentence))
+        for short in re.finditer(r"\b[A-Z]{2,}\b", sentence):
+            # "BPS" also stands for "Badan Pusat Statistik Kota Batam", but "US" not for any name in the US
+            if short[0] == acronym or (len(short[0]) > 2 and acronym.startswith(short[0])):
+                authors.append(short)
+        return any(_belong_together(sentence, a, y) for a in authors for y in published.finditer(sentence))
+
+    return any(cites(s) for s in sentences)
+
+
+def _belong_together(sentence: str, author: re.Match[str], year: re.Match[str]) -> bool:
+    """False when the year is part of another citation: "Smith (2019) was tested by Jones (2020)"."""
+    if author.end() <= year.start():
+        return not re.search(r"\d{4}[a-z]?\s*[;)].*[^\W\d_]", sentence[author.end() : year.start()])
+    return not re.match(r"\s*[;)]", sentence[year.end() :])
 
 
 def run_four_way_integrity_audit(
@@ -137,7 +180,12 @@ def run_four_way_integrity_audit(
         f"Extraction_Matrix has {len(m_codes)} unique study codes matching locked flow N={flow_vals.get('final_core_corpus', 0)}",
     )
 
-    core_prefixes = sorted(f.split("_")[0] for f in core_files)
+    def study_code_of(filename: str) -> str:
+        """The study code in front of a file name; a code may itself contain an underscore."""
+        known = [c for c in m_codes if filename.startswith((f"{c}_", f"{c}."))]
+        return max(known, key=len, default=filename.split("_")[0])
+
+    core_prefixes = sorted(study_code_of(f) for f in core_files)
     add_check(
         "D3_02_matrix_codes_match_core_files_1to1",
         "Extraction_Matrix",
@@ -202,7 +250,7 @@ def run_four_way_integrity_audit(
     ex_rows = [
         r
         for r in list(ws_ex.iter_rows(values_only=True))[1:]
-        if r and r[0] and str(r[7] or "Excluded").strip().lower() in {"excluded", "dikeluarkan"}
+        if is_excluded_study(r) and str(r[7] or "Excluded").strip().lower() in {"excluded", "dikeluarkan"}
     ]
     add_check(
         "D3_07_excluded_ft_matches_flow",
@@ -305,17 +353,13 @@ def run_four_way_integrity_audit(
             )
             refs = [p.strip() for p in paras[r_start + 1 : r_end] if p.strip()]
             ref_count = len(refs)
-            body_prose = "\n".join(paras[:r_start]).lower()
+            sentences = [s for p in paras[:r_start] for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", p)]
             for ref in refs:
                 # Personal ("Smith, J. (2020)") and corporate ("World Bank. (2020)") authors
                 m_ref = re.match(r"^([^,(]+?)\s*(?:[,(].*?)??\((\d{4})", ref)
-                name_words = m_ref.group(1).strip().rstrip(".").split() if m_ref else []
-                if not name_words:
-                    continue
-                surname = name_words[-1].lower()
-                yr = m_ref.group(2)
-                if not (surname in body_prose and yr in body_prose):
-                    uncited_refs.append(f"{surname} ({yr})")
+                name = m_ref.group(1).strip().rstrip(".") if m_ref else ""
+                if name and not _is_cited(name, m_ref.group(2), sentences):
+                    uncited_refs.append(f"{name.split()[-1].lower()} ({m_ref.group(2)})")
         except StopIteration:
             uncited_refs.append("REFERENCES section missing")
         add_check(

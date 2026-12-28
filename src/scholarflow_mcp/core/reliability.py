@@ -258,6 +258,10 @@ def _find_blinded_workbooks(folder: Path) -> list[Path]:
     return found
 
 
+def _rating(value: Any) -> str:
+    return "" if value is None else str(value).strip()  # 0 is a rating
+
+
 def compute_interrater_reliability(
     project_dir: str,
     coder2_workbook_path: str | None = None,
@@ -290,7 +294,7 @@ def compute_interrater_reliability(
             continue
         code = str(row[col1["Study_Code"]]).strip()
         p1_records[code] = {
-            c: str(row[col1[c]] or "").strip() for c in target_cols if c in col1
+            c: _rating(row[col1[c]]) for c in target_cols if c in col1
         }
 
     wb2 = openpyxl.load_workbook(c2_path, data_only=True)
@@ -303,11 +307,12 @@ def compute_interrater_reliability(
             continue
         code = str(row[col2["Study_Code"]]).strip()
         p2_records[code] = {
-            c: str(row[col2[c]] or "").strip() for c in target_cols if c in col2
+            c: _rating(row[col2[c]]) for c in target_cols if c in col2
         }
 
     metrics: dict[str, Any] = {}
     disagreements: list[dict[str, str]] = []
+    missing_coder1: list[str] = []
     missing_coder2: list[str] = []
 
     for c_name in target_cols:
@@ -316,9 +321,12 @@ def compute_interrater_reliability(
         for code, p1_vals in sorted(p1_records.items()):
             v1 = p1_vals.get(c_name, "")
             v2 = p2_records.get(code, {}).get(c_name, "")
-            if not v2:
-                if code not in missing_coder2:
-                    missing_coder2.append(code)
+            # A blank is a missing rating, not a different one
+            if not v1 and code not in missing_coder1:
+                missing_coder1.append(code)
+            if not v2 and code not in missing_coder2:
+                missing_coder2.append(code)
+            if not v1 or not v2:
                 continue
             y1.append(v1)
             y2.append(v2)
@@ -343,6 +351,8 @@ def compute_interrater_reliability(
         "coder2_workbook_path": str(c2_path),
         "other_coder2_workbooks": others,
         "total_coder1_studies": len(p1_records),
+        "unrated_by_coder1_count": len(missing_coder1),
+        "unrated_by_coder1_codes": missing_coder1,
         "unrated_by_coder2_count": len(missing_coder2),
         "unrated_study_codes": missing_coder2,
         "metrics": metrics,

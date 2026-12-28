@@ -10,6 +10,7 @@ import openpyxl
 
 from scholarflow_mcp.config import ProjectConfig
 from scholarflow_mcp.core.excel_utils import add_safe_range_dropdown, style_sheet
+from scholarflow_mcp.core.records import normalize_doi
 
 EXCLUDED_FT_KEYS = (
     "record_id",
@@ -24,8 +25,26 @@ EXCLUDED_FT_KEYS = (
 BLANK_RECORD_IDS = {"", "-", "—"}
 
 
+def is_excluded_study(row: tuple[Any, ...]) -> bool:
+    """True when a row of the excluded full-text sheet names a study, also when it has no Record_ID."""
+    fields = dict(zip(EXCLUDED_FT_KEYS, _row_key(row), strict=False))
+    return any(fields.get(k, "") not in BLANK_RECORD_IDS for k in ("record_id", "authors", "title", "doi"))
+
+
 def _row_key(values: Iterable[Any]) -> tuple[str, ...]:
     return tuple("" if v is None else str(v).strip() for v in values)
+
+
+def _excluded_key(values: Iterable[Any]) -> tuple[str, ...]:
+    """What identifies an excluded study: its record ID, or else its DOI, or else title, year and authors."""
+    row = dict(zip(EXCLUDED_FT_KEYS, _row_key(values), strict=True))
+    if row["record_id"] not in BLANK_RECORD_IDS:
+        return ("record_id", row["record_id"])
+    if row["doi"] not in BLANK_RECORD_IDS:
+        return ("doi", normalize_doi(row["doi"]))
+    if row["title"]:
+        return ("title", row["title"].casefold(), row["year"], row["authors"].casefold())
+    return tuple(row.values())
 
 
 def configure_extraction_matrix(
@@ -43,6 +62,9 @@ def configure_extraction_matrix(
     preset = cfg.preset()
     matrix_path = cfg.resolve_path(root, "extraction_matrix_file")
 
+    if any(_row_key([st.get("study_code")]) == ("",) for st in studies or []):
+        raise ValueError("Every item in `studies` needs a `study_code`. Nothing was saved.")
+
     updated_cfg = False
     if clusters is not None:
         cfg.clusters = list(clusters)
@@ -53,8 +75,6 @@ def configure_extraction_matrix(
     if exclusion_codes is not None:
         cfg.exclusion_codes = list(exclusion_codes)
         updated_cfg = True
-    if updated_cfg:
-        cfg.save(root)
 
     wb = openpyxl.load_workbook(matrix_path)
 
@@ -195,33 +215,29 @@ def configure_extraction_matrix(
     if excluded_studies is not None:
         if replace_existing_studies and ws_ex.max_row > 1:
             ws_ex.delete_rows(2, ws_ex.max_row - 1)
-        ex_rows: dict[str, int] = {}
-        rows_without_id: set[tuple[str, ...]] = set()
+        ex_rows: dict[tuple[str, ...], int] = {}
         for r in range(2, ws_ex.max_row + 1):
-            key = _row_key(ws_ex.cell(r, c).value for c in range(1, len(EXCLUDED_FT_KEYS) + 1))
-            if key[0] in BLANK_RECORD_IDS:
-                rows_without_id.add(key)
-            else:
-                ex_rows.setdefault(key[0], r)
+            ex_rows.setdefault(_excluded_key(ws_ex.cell(r, c).value for c in range(1, len(EXCLUDED_FT_KEYS) + 1)), r)
         for ex in excluded_studies:
             row_out = [ex.get(k, "Excluded" if k == "category" else "") for k in EXCLUDED_FT_KEYS]
-            key = _row_key(row_out)
-            if key[0] in ex_rows:
+            key = _excluded_key(row_out)
+            if key in ex_rows:
                 for c_idx, k in enumerate(EXCLUDED_FT_KEYS, start=1):
                     if k in ex:
-                        ws_ex.cell(ex_rows[key[0]], c_idx).value = ex[k]
-            elif key not in rows_without_id:
+                        ws_ex.cell(ex_rows[key], c_idx).value = ex[k]
+            else:
                 ws_ex.append(row_out)
-                if key[0] in BLANK_RECORD_IDS:
-                    rows_without_id.add(key)
-                else:
-                    ex_rows[key[0]] = ws_ex.max_row
+                ex_rows[key] = ws_ex.max_row
         style_sheet(ws_ex)
 
+    # Both files are written only now, so that an error above leaves the settings and the workbook as they were.
+    # The workbook goes first: it cannot be saved while it is open in Excel.
     wb.save(matrix_path)
+    if updated_cfg:
+        cfg.save(root)
 
     total_studies = sum(1 for r in range(2, ws_m.max_row + 1) if ws_m.cell(r, 1).value)
-    total_excluded = sum(1 for r in range(2, ws_ex.max_row + 1) if ws_ex.cell(r, 1).value)
+    total_excluded = sum(1 for row in ws_ex.iter_rows(min_row=2, values_only=True) if is_excluded_study(row))
 
     return {
         "status": "ok",

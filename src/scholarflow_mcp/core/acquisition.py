@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import urllib.parse
@@ -49,6 +50,9 @@ def contains_captcha_marker(text: str, headers: httpx.Headers | None = None) -> 
 def build_safe_filename(record_id: str, authors: str, year: str, title: str) -> str:
     """Create a standardized, OS-safe target PDF filename."""
     safe_id = re.sub(r'[\\/:*?"<>|]', "_", str(record_id))
+    if safe_id != str(record_id):
+        # "R/1" and "R:1" both become "R_1": a short code keeps their files apart
+        safe_id += f"-{hashlib.sha256(str(record_id).encode('utf-8')).hexdigest()[:6]}"
     first_auth = str(authors or "Anonymous").split(";")[0].split(",")[0].strip()
     first_auth = re.sub(r'[\\/:*?"<>|]', "", first_auth)[:25].strip() or "Anonymous"
     yr = re.sub(r"[^0-9]", "", str(year or ""))[:4] or "nd"
@@ -280,6 +284,13 @@ def fetch_open_access_pdfs(
                 str(item.get("title", "")),
             )
             target_path = stage_dir / target_name
+            if not target_path.exists():
+                # Versions up to 0.3.0 saved "R/1" as "R_1", without the code: do not fetch that file again
+                older_id = re.sub(r'[\\/:*?"<>|]', "_", rec_id)
+                older_path = stage_dir / build_safe_filename(
+                    older_id, str(item.get("authors", "")), str(item.get("year", "")), str(item.get("title", ""))
+                )
+                target_path = older_path if older_path.exists() else target_path
             if target_path.exists():
                 downloaded.append({"record_id": rec_id, "file": str(target_path), "note": "already_exists"})
                 continue
