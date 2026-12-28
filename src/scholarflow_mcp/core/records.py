@@ -444,6 +444,8 @@ def ingest_and_deduplicate_exports(
     duplicates_removed = 0
 
     for spec in export_files:
+        if not spec.get("path"):
+            raise ValueError("Every item in `export_files` needs a `path`.")
         fp = Path(spec["path"])
         if not fp.is_absolute():
             fp = root / fp

@@ -212,7 +212,12 @@ class ProjectConfig:
                 f"No {CONFIG_FILENAME} found in '{root}'. "
                 "Run `init_research_project` first."
             )
-        raw: dict[str, Any] = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        try:
+            raw: dict[str, Any] = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            raise ValueError(f"'{cfg_path}' is not valid YAML: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError(f"'{cfg_path}' must hold settings such as `project_title: ...`, not a list or plain text.")
         known = {f.name for f in cls.__dataclass_fields__.values()}
         filtered = {k: v for k, v in raw.items() if k in known}
         return cls(**filtered)

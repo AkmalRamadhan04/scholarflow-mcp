@@ -160,6 +160,8 @@ def route_corpus_files(
             raise ValueError(
                 f"Invalid destination '{dest_key}'. Choose from {sorted(VALID_DESTINATIONS)}."
             )
+        if not item.get("source_filename"):
+            raise ValueError("Every item in `decisions` needs a `source_filename`.")
         src_raw = str(item["source_filename"])
         src_path = Path(src_raw) if Path(src_raw).is_absolute() else (unclass_dir / src_raw)
 

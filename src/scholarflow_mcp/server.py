@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import logging
+from collections.abc import Callable
 from typing import Any
+from zipfile import BadZipFile
 
 try:
     from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # pragma: no cover — compatibility fallback for mcp<2
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
+    from mcp.server.fastmcp.exceptions import ToolError  # type: ignore[assignment,no-redef]
 
 from scholarflow_mcp.core import (
     acquisition,
@@ -39,8 +45,49 @@ mcp = MCPServer(
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 def _as_json(payload: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _reason(exc: Exception) -> str | None:
+    """Return what the client may read about an error, or None for a crash.
+
+    ScholarFlow itself raises ValueError and OSError, with a text for the researcher. Other errors come from
+    a library, and their text can hold a request with its key, so they stay in the server log.
+    """
+    if isinstance(exc, PermissionError):
+        return f"{exc}. If the file is open in Excel or another program, close it and try again."
+    if isinstance(exc, (ValueError, OSError)):
+        return str(exc)
+    if isinstance(exc, BadZipFile):
+        return f"A workbook of this project cannot be read ({exc}). It is damaged or not an .xlsx file."
+    if isinstance(exc, KeyError) and str(exc.args[0] if exc.args else "").startswith("Worksheet "):  # from openpyxl
+        return f"{exc.args[0]} If the sheet was renamed, give it its old name again."
+    return None
+
+
+def _tool(function: Callable[..., str]) -> Callable[..., str]:
+    """Register a tool whose errors reach the client with their reason.
+
+    mcp 2 shows the text of a ToolError only; for any other error the client gets "Error executing tool ...".
+    """
+
+    @functools.wraps(function)
+    def run(*args: Any, **kwargs: Any) -> str:
+        try:
+            return function(*args, **kwargs)
+        except Exception as exc:
+            reason = _reason(exc)
+            if reason is None:
+                raise
+            logger.warning("%s stopped", function.__name__, exc_info=True)
+            raise ToolError(reason) from exc
+
+    mcp.tool()(run)
+    return function
 
 
 # =============================================================================
@@ -48,7 +95,7 @@ def _as_json(payload: dict[str, Any]) -> str:
 # =============================================================================
 
 
-@mcp.tool()
+@_tool
 def init_research_project(
     project_dir: str,
     project_title: str,
@@ -78,7 +125,7 @@ def init_research_project(
     )
 
 
-@mcp.tool()
+@_tool
 def search_scholarly_literature(
     query: str,
     limit_per_source: int = 10,
@@ -108,7 +155,7 @@ def search_scholarly_literature(
     )
 
 
-@mcp.tool()
+@_tool
 def ingest_and_deduplicate_exports(
     project_dir: str,
     export_files: list[dict[str, str]],
@@ -124,7 +171,7 @@ def ingest_and_deduplicate_exports(
     )
 
 
-@mcp.tool()
+@_tool
 def reconcile_flow_counts(
     project_dir: str,
     counts_override: dict[str, int] | None = None,
@@ -138,7 +185,7 @@ def reconcile_flow_counts(
     )
 
 
-@mcp.tool()
+@_tool
 def run_multi_agent_blinded_screening(
     candidates: list[dict[str, Any]],
     research_questions: list[str] | None = None,
@@ -178,7 +225,7 @@ def run_multi_agent_blinded_screening(
     )
 
 
-@mcp.tool()
+@_tool
 def fetch_open_access_pdfs(
     project_dir: str,
     candidates: list[dict[str, str]],
@@ -198,7 +245,7 @@ def fetch_open_access_pdfs(
     )
 
 
-@mcp.tool()
+@_tool
 def build_manual_download_queue(
     project_dir: str,
     queue_items: list[dict[str, str]] | None = None,
@@ -212,7 +259,7 @@ def build_manual_download_queue(
     )
 
 
-@mcp.tool()
+@_tool
 def route_corpus_files(
     project_dir: str,
     decisions: list[dict[str, Any]],
@@ -226,7 +273,7 @@ def route_corpus_files(
     )
 
 
-@mcp.tool()
+@_tool
 def configure_extraction_matrix(
     project_dir: str,
     clusters: list[str] | None = None,
@@ -250,7 +297,7 @@ def configure_extraction_matrix(
     )
 
 
-@mcp.tool()
+@_tool
 def export_blinded_coder_workbook(
     project_dir: str,
     co_coders: list[str] | None = None,
@@ -268,7 +315,7 @@ def export_blinded_coder_workbook(
     )
 
 
-@mcp.tool()
+@_tool
 def compute_interrater_reliability(
     project_dir: str,
     coder2_workbook_path: str | None = None,
@@ -284,7 +331,7 @@ def compute_interrater_reliability(
     )
 
 
-@mcp.tool()
+@_tool
 def verify_and_export_bibliography(
     project_dir: str,
     verify_online: bool = False,
@@ -304,13 +351,13 @@ def verify_and_export_bibliography(
     )
 
 
-@mcp.tool()
+@_tool
 def generate_slr_figures(project_dir: str) -> str:
     """Stage 7a: Generate 3 publication-ready 300 DPI PNG figures directly from Search_Log.xlsx and Extraction_Matrix.xlsx."""
     return _as_json(sync_report.generate_slr_figures(project_dir=project_dir))
 
 
-@mcp.tool()
+@_tool
 def sync_manuscript_snapshot(
     project_dir: str,
     custom_abstract: str | None = None,
@@ -328,7 +375,7 @@ def sync_manuscript_snapshot(
     )
 
 
-@mcp.tool()
+@_tool
 def run_four_way_integrity_audit(
     project_dir: str,
     save_report_json: bool = True,
@@ -342,7 +389,7 @@ def run_four_way_integrity_audit(
     )
 
 
-@mcp.tool()
+@_tool
 def get_project_status(project_dir: str) -> str:
     """Stage 8b: Inspect current project completion metrics, pending queues, last audit verdict, and recommended next tool."""
     return _as_json(audit.get_project_status(project_dir=project_dir))
