@@ -63,8 +63,14 @@ flowchart LR
 ### Option 1: Run Directly via `uvx` (Recommended — Zero Manual Clone)
 
 ```bash
-uvx --from git+https://github.com/AkmalRamadhan04/scholarflow-mcp scholarflow-mcp
+uvx scholarflow-mcp
 ```
+
+This runs the release from [PyPI](https://pypi.org/project/scholarflow-mcp/). `uvx` keeps using the version it downloaded first:
+
+- **Update:** run `uvx scholarflow-mcp@latest` once.
+- **Keep one version for a whole review:** write the version in the command and in your client configuration, for example `scholarflow-mcp@0.3.0`.
+- **Try unreleased code from `main`:** `uvx --from git+https://github.com/AkmalRamadhan04/scholarflow-mcp scholarflow-mcp`.
 
 ### Option 2: Install from Source with `uv`
 
@@ -86,11 +92,7 @@ uv run scholarflow-mcp
   "mcpServers": {
     "scholarflow": {
       "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/AkmalRamadhan04/scholarflow-mcp",
-        "scholarflow-mcp"
-      ]
+      "args": ["scholarflow-mcp"]
     }
   }
 }
@@ -102,7 +104,7 @@ To also enable the methodology skill in Antigravity, copy `skills/scholarflow/` 
 
 Add the exact same `scholarflow` server block to:
 - **Claude Desktop:** `claude_desktop_config.json`
-- **Claude Code:** `claude mcp add scholarflow -- uvx --from git+https://github.com/AkmalRamadhan04/scholarflow-mcp scholarflow-mcp`
+- **Claude Code:** `claude mcp add scholarflow -- uvx scholarflow-mcp`
 - **Cursor:** `.cursor/mcp.json`
 
 ---
