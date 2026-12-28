@@ -31,9 +31,13 @@ def summarize_ai_agreement(decisions_a: list[str], decisions_b: list[str]) -> di
 
 
 def write_new_report(folder: Path, report: dict[str, Any]) -> Path:
-    """Save the report under a free name, so that screening in batches keeps the report of every batch."""
+    """Save the report under a new name, so that screening in batches keeps the report of every batch.
+
+    The number follows the highest one in the folder. A gap, left by a report that was moved away, is not
+    filled: the numbers give the order of the runs, and the first verdict on a record counts.
+    """
     text = json.dumps(report, indent=2, ensure_ascii=False)
-    number = 1
+    number = max((n for n, _ in _numbered_reports(folder)), default=0) + 1
     while True:
         suffix = "" if number == 1 else f"_{number}"
         path = folder / f"multi_agent_screening_report{suffix}.json"
@@ -45,15 +49,28 @@ def write_new_report(folder: Path, report: dict[str, Any]) -> Path:
             number += 1
 
 
+def _numbered_reports(folder: Path) -> list[tuple[int, Path]]:
+    """Report files with their number, in the order in which they were written."""
+    return sorted((int(m.group(1) or 1), p) for p in folder.iterdir() if (m := _REPORT_NAME.fullmatch(p.name)))
+
+
 def _saved_reports(folder: Path) -> list[Path]:
-    """Report files in the order in which they were written."""
-    numbered = [(int(m.group(1) or 1), p) for p in folder.iterdir() if (m := _REPORT_NAME.fullmatch(p.name))]
-    return [path for _, path in sorted(numbered)]
+    return [path for _, path in _numbered_reports(folder)]
 
 
 def _has_verdict(row: dict[str, Any]) -> bool:
     """True when the coders answered. A disagreement counts, also if the Adjudicator call failed."""
     return row.get("agreed") is not None or "preview_rule" in row
+
+
+def _checked(row: dict[str, Any]) -> dict[str, Any]:
+    """Return a saved row, or raise when it lacks a field that the totals need."""
+    needed = [row["requires_human_confirmation"]]
+    if row.get("agreed") is not None:
+        needed += [row["coder_a"]["decision"], row["coder_b"]["decision"]]
+    if None in needed or row["provisional_decision"] not in {"INCLUDE", "EXCLUDE", "NEEDS_HUMAN_REVIEW"}:
+        raise ValueError("incomplete row")
+    return row
 
 
 def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
@@ -70,12 +87,13 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
     unreadable_files: list[str] = []
     other_keys: dict[tuple[str, str], None] = {}  # a dict keeps the order
     repeated: list[str] = []
+    thresholds: set[float] = set()
     for path in _saved_reports(folder):
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             same_setup = saved.get("screening_setup") == setup
             results = [
-                ((str(row["record_id"]), " ".join(str(row["title"]).casefold().split())), row)
+                ((str(row["record_id"]), " ".join(str(row["title"]).casefold().split())), _checked(row))
                 for row in saved["results"]
             ]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -87,6 +105,8 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
             other_keys.update(dict.fromkeys(key for key, _ in results))
             continue
         combined_files.append(path.name)
+        if isinstance(threshold := saved.get("confidence_review_threshold"), int | float):
+            thresholds.add(threshold)
         for key, row in results:
             if key not in rows or (not _has_verdict(rows[key]) and _has_verdict(row)):
                 rows[key] = {**row, "report": path.name}
@@ -105,6 +125,7 @@ def combine_reports(folder: Path, setup: dict[str, Any]) -> dict[str, Any]:
         "reports_combined": combined_files,
         "reports_not_combined": other_files,
         "unreadable_reports": unreadable_files,
+        "confidence_review_thresholds": sorted(thresholds),
         "summary": {
             "total_records": len(records),
             "left_out_records_count": len(left_out),
@@ -181,6 +202,12 @@ def combined_warning(combined: dict[str, Any]) -> str:
             f"{len(shared)} record ID(s) stand for different titles ({_first_five(shared)}). They are counted as "
             "separate records, so the totals are too high if only a title was corrected. Give every record its own "
             "`record_id` in all batches."
+        )
+    if len(thresholds := combined["confidence_review_thresholds"]) > 1:
+        parts.append(
+            "The runs in `combined` used different values of `confidence_review_threshold` "
+            f"({', '.join(map(str, thresholds))}), so `needs_human_review_count` does not follow one rule. Use the "
+            "same value in all batches."
         )
     if repeated := combined["repeated_record_ids"]:
         parts.append(

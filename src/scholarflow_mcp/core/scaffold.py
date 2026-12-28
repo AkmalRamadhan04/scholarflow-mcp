@@ -272,13 +272,13 @@ def init_research_project(
         cfg = ProjectConfig.load(root)
         given = {
             "project_title": project_title if project_title.strip() != cfg.project_title.strip() else None,
-            "authors": authors or None,
+            "authors": authors,
             "language": lang if language else None,
             "framework": fw if framework else None,
-            "research_questions": research_questions or None,
-            "clusters": clusters or None,
-            "method_codes": method_codes or None,
-            "exclusion_codes": exclusion_codes or None,
+            "research_questions": research_questions,
+            "clusters": clusters,
+            "method_codes": method_codes,
+            "exclusion_codes": exclusion_codes,
             "include_ado_tcm": include_ado_tcm,
         }
         ignored_arguments = {
@@ -298,6 +298,18 @@ def init_research_project(
             exclusion_codes=exclusion_codes or list(DEFAULT_EXCLUSION_CODES),
             include_ado_tcm=True if include_ado_tcm is None else include_ado_tcm,
         )
+        # These lists cannot start empty, so an empty one gets the defaults, and the caller is told.
+        given = {
+            "authors": authors,
+            "clusters": clusters,
+            "method_codes": method_codes,
+            "exclusion_codes": exclusion_codes,
+        }
+        ignored_arguments = {
+            name: {"requested": value, "saved": getattr(cfg, name)}
+            for name, value in given.items()
+            if value is not None and not value
+        }
 
     def _rel(path: Path) -> str:
         return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
@@ -322,8 +334,9 @@ def init_research_project(
     created_dirs: list[str] = []
     for k in dir_keys:
         d = cfg.resolve_path(root, k)
+        if not d.exists():
+            created_dirs.append(_rel(d))
         d.mkdir(parents=True, exist_ok=True)
-        created_dirs.append(_rel(d))
 
     search_log = cfg.resolve_path(root, "search_log_file")
     matrix_path = cfg.resolve_path(root, "extraction_matrix_file")
@@ -335,6 +348,11 @@ def init_research_project(
     project_files = [cfg_path, search_log, matrix_path, protocol_path, excl_md, manifest_csv, readme_path]
     preserved_files = [_rel(f) for f in project_files if f.exists()]
     created_files = [_rel(f) for f in project_files if not f.exists()]
+
+    for f in project_files:  # a custom path may lie in a folder of its own
+        if not f.parent.exists():
+            created_dirs.append(_rel(f.parent))
+        f.parent.mkdir(parents=True, exist_ok=True)
 
     if not already_initialized:
         cfg.save(root)
@@ -374,7 +392,13 @@ def init_research_project(
         "preserved_files": preserved_files,
         "ignored_arguments": ignored_arguments,
     }
-    if ignored_arguments:
+    if ignored_arguments and not already_initialized:
+        result["warning"] = (
+            f"An empty list was given for {', '.join(ignored_arguments)}, so the defaults in `ignored_arguments` were "
+            f"saved instead. Change clusters, method codes and exclusion codes with `configure_extraction_matrix`, and "
+            f"the authors in {CONFIG_FILENAME}."
+        )
+    elif ignored_arguments:
         result["warning"] = (
             f"This project already exists: its saved {CONFIG_FILENAME} was kept and these arguments were "
             f"ignored: {', '.join(ignored_arguments)}. Change clusters, method codes and exclusion codes with "

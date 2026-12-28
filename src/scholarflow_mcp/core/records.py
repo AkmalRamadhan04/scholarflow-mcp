@@ -7,6 +7,7 @@ import difflib
 import math
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +38,12 @@ def normalize_doi(raw: str | None) -> str:
 def normalize_title(raw: str | None) -> str:
     if not raw:
         return ""
-    s = str(raw).lower()
-    s = re.sub(r"[^a-z0-9]+", " ", s)
-    return re.sub(r"\s+", " ", s).strip()
+    # Accents are dropped ("qualité" = "qualite"), but letters of every script are kept: without them, two
+    # different Chinese or Arabic titles that share "COVID-19" would look the same.
+    s = re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", str(raw)))
+    s = unicodedata.normalize("NFKC", s).casefold()
+    s = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in s)
+    return " ".join(s.split())
 
 
 def compute_title_similarity(title_a: str | None, title_b: str | None) -> float:
@@ -359,6 +363,13 @@ def parse_bib_export(path: Path) -> list[dict[str, str]]:
     return records
 
 
+def _first_family_name(authors: Any) -> str:
+    """Family name of the first author: "li" for "Li, W.; Chen, L.", "Li W., Chen L." and "Wei Li"."""
+    first = re.split(r"[;,]|\band\b|&", str(authors or ""))[0]
+    names = [n for n in normalize_title(first).split() if len(n) > 1]
+    return names[-1] if names else ""
+
+
 def ingest_and_deduplicate_exports(
     project_dir: str,
     export_files: list[dict[str, str]],
@@ -392,10 +403,16 @@ def ingest_and_deduplicate_exports(
 
     seen_dois: set[str] = set()
     title_dois: dict[tuple[str, str], set[str]] = {}
+    # Kept records without a DOI: authors, and the log row or the record of this import. A duplicate with the
+    # same first author may bring the DOI.
+    without_doi: dict[tuple[str, str], tuple[Any, int | dict[str, str]]] = {}
+
+    def _title_key(title: Any, year: Any) -> tuple[str, str]:
+        return normalize_title(title), str(year or "")[:4]
 
     def _is_duplicate(title: Any, year: Any, doi: str) -> bool:
         """Check a record against everything seen so far, then remember it."""
-        tkey = (normalize_title(title), str(year or "")[:4])
+        tkey = _title_key(title, year)
         known_dois = title_dois.get(tkey)
         # Same title and year means duplicate, unless both sides carry a DOI and the DOIs differ
         is_dup = bool(doi and doi in seen_dois) or (known_dois is not None and not (doi and known_dois))
@@ -409,11 +426,14 @@ def ingest_and_deduplicate_exports(
 
     logged_rows: dict[str, int] = {k: 0 for k in PATHWAY_KEYS}
     col = {c.value: i for i, c in enumerate(ws_cand[1])}
-    for row in ws_cand.iter_rows(min_row=2, values_only=True):
-        title, year, doi = (row[col.get(h, pos)] for h, pos in (("Title", 5), ("Year", 4), ("DOI", 7)))
+    for row_no, row in enumerate(ws_cand.iter_rows(min_row=2, values_only=True), start=2):
+        title, year, doi, authors = (
+            row[col.get(h, pos)] for h, pos in (("Title", 5), ("Year", 4), ("DOI", 7), ("Authors", 3))
+        )
         if not title:
             continue
-        _is_duplicate(title, year, normalize_doi(doi))
+        if not _is_duplicate(title, year, normalize_doi(doi)) and not normalize_doi(doi):
+            without_doi[_title_key(title, year)] = (authors, row_no)
         logged_pathway = row[col.get("Pathway", 1)]
         if logged_pathway in logged_rows:
             logged_rows[logged_pathway] += 1
@@ -447,8 +467,18 @@ def ingest_and_deduplicate_exports(
         pathway_raw[pathway] += len(rows)
         for rec in rows:
             doi = normalize_doi(rec.get("doi"))
+            tkey = _title_key(rec.get("title"), rec.get("year"))
+            is_new_doi = bool(doi) and doi not in seen_dois
             if _is_duplicate(rec.get("title"), rec.get("year"), doi):
                 duplicates_removed += 1
+                authors, kept = without_doi.get(tkey, (None, None))
+                family_names = {_first_family_name(authors), _first_family_name(rec.get("authors"))} - {""}
+                if kept is not None and is_new_doi and len(family_names) < 2:
+                    del without_doi[tkey]
+                    if isinstance(kept, int):
+                        ws_cand.cell(kept, col.get("DOI", 7) + 1).value = doi
+                    else:
+                        kept["doi"] = doi
                 continue
             pathway_unique[pathway] += 1
             unique_records.append(
@@ -459,6 +489,8 @@ def ingest_and_deduplicate_exports(
                     "doi": doi,
                 }
             )
+            if not doi:
+                without_doi[tkey] = (rec.get("authors"), unique_records[-1])
 
     # Continue after the highest logged ID: rows may have been deleted by hand since the last import
     logged_ids = (re.fullmatch(r"R(\d+)", str(c.value or "").strip()) for c in ws_cand["A"][1:])
@@ -514,7 +546,7 @@ def ingest_and_deduplicate_exports(
         count = pathway_unique[pkey]
         if not reset_existing:
             # Counts entered by hand may exceed the logged rows (e.g., a team seed corpus never imported)
-            recorded = int(ws_flow.cell(flow_row_map[pkey], 3).value or 0) if pkey in flow_row_map else 0
+            recorded = _flow_count(ws_flow, flow_row_map[pkey]) if pkey in flow_row_map else 0
             count += max(recorded, logged_rows[pkey])
         if pkey in flow_row_map:
             ws_flow.cell(flow_row_map[pkey], 3).value = count
@@ -554,6 +586,22 @@ def ingest_and_deduplicate_exports(
     return result
 
 
+def _flow_count(ws_flow: Any, row: int) -> int:
+    """Read one count of the Flow sheet; a formula or text there cannot be used."""
+    cell = ws_flow.cell(row, 3)
+    try:
+        count = int(cell.value or 0)
+        if count != (cell.value or 0) and not isinstance(cell.value, str):
+            raise ValueError("fraction")
+        return count
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"Cell {cell.coordinate} on sheet '{ws_flow.title}' of the search log holds {cell.value!r}, but a whole "
+            "number is needed there. Replace it with the number itself (not a formula) and try again. Nothing "
+            "was saved."
+        ) from None
+
+
 def reconcile_flow_counts(
     project_dir: str,
     counts_override: dict[str, int] | None = None,
@@ -573,9 +621,8 @@ def reconcile_flow_counts(
             if k not in row_map:
                 raise ValueError(f"Unknown flow key '{k}'. Valid keys: {list(row_map)}")
             ws_flow.cell(row_map[k], 3).value = int(v)
-        wb.save(log_path)
 
-    vals = {k: int(ws_flow.cell(r, 3).value or 0) for k, r in row_map.items()}
+    vals = {k: _flow_count(ws_flow, r) for k, r in row_map.items()}
     p_sum = sum(vals.get(k, 0) for k in PATHWAY_KEYS)
 
     checks = [
@@ -612,6 +659,9 @@ def reconcile_flow_counts(
             == vals["final_core_corpus"],
         },
     ]
+
+    if counts_override:  # saved last, so that an error above changes nothing
+        wb.save(log_path)
 
     all_passed = all(c["passed"] for c in checks)
     return {

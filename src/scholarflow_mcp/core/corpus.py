@@ -132,11 +132,13 @@ def route_corpus_files(
         - `source_filename`: filename inside `2_Unclassified` (or absolute path)
         - `destination`: one of `core`, `excluded`, `background`, `methodology`, `regulation`, `misfiltered`
         - `study_code`: required for `core` (e.g., `"S01"`)
-        - `target_filename`: optional explicit target filename inside the destination folder; auto-generated if omitted
+        - `target_filename`: optional explicit target filename inside the destination folder; auto-generated if
+          omitted. For `core`, the study code is put in front when it is not there yet.
         - `authors`, `year`, `title`, `doi`, `exclusion_code`, `reason`, `paradigm_cluster`, `method_code`, etc.
 
     Existing reading notes are kept as they are. A file whose target name is already taken by a
-    different file stays where it is and is reported in `name_conflicts`.
+    different file stays where it is and is reported in `name_conflicts`. When a source file is missing but
+    its target exists, the decision counts as sent again (`already_moved`) and is listed in `sources_not_found`.
     """
     root = Path(project_dir).resolve()
     cfg = ProjectConfig.load(root)
@@ -148,6 +150,7 @@ def route_corpus_files(
     routed: list[dict[str, Any]] = []
     corrupt_files: list[dict[str, str]] = []
     name_conflicts: list[dict[str, str]] = []
+    sources_not_found: list[dict[str, str]] = []
     notes_created: list[str] = []
     notes_preserved: list[str] = []
 
@@ -176,10 +179,18 @@ def route_corpus_files(
             raise ValueError(f"`study_code` is required when routing '{src_path.name}' to 'core'.")
 
         first_auth = str(item.get("authors", "Author")).split(";")[0].split(",")[0].strip()
-        yr = str(item.get("year", "nd"))[:4]
+        yr = str(item.get("year") or "nd")
+        if digits := re.search(r"\d{4}", yr):  # also "[2020]" and "c. 2020"
+            yr = digits.group()
+        else:
+            yr = re.sub(r'[\\/:*?"<>|]', "", yr)[:4].strip() or "nd"  # "n/a" must not make a folder
         study_stem = f"{study_code}_{_sanitize_slug(first_auth)}_{yr}"
         if item.get("target_filename"):
             target_name = str(item["target_filename"])
+            folder, slash, name = target_name.replace("\\", "/").rpartition("/")
+            if dest_key == "core" and not name.startswith((f"{study_code}_", f"{study_code}.")):
+                # The integrity audit links a core file to its study by the code in front
+                target_name = f"{folder}{slash}{study_code}_{name}"
         elif study_code:
             target_name = f"{study_stem}{src_path.suffix or '.pdf'}"
         else:
@@ -193,6 +204,8 @@ def route_corpus_files(
         except FileExistsError:
             name_conflicts.append({"file": str(src_path), "existing_target": str(dst_path)})
             continue
+        if move_status == "already_moved":
+            sources_not_found.append({"file": str(src_path), "existing_target": str(dst_path)})
 
         note_rel = ""
         if note_path is not None:
@@ -222,7 +235,7 @@ def route_corpus_files(
             source = item.get("original_source", "search_import")
             reason = item.get("reason", "Out-of-topic misfiltered query result")
             manifest_row = ["" if v is None else str(v) for v in (target_name, source, reason)]
-            write_header = not manifest_csv.exists()
+            write_header = not manifest_csv.exists() or manifest_csv.stat().st_size == 0
             logged_rows: list[list[str]] = []
             if not write_header:
                 with manifest_csv.open("r", encoding="utf-8", errors="replace", newline="") as f:
@@ -251,7 +264,7 @@ def route_corpus_files(
     elif name_conflicts:
         status = "partial_with_name_conflicts"
 
-    return {
+    result: dict[str, Any] = {
         "status": status,
         "routed_count": len(routed),
         "notes_created_count": len(notes_created),
@@ -261,4 +274,14 @@ def route_corpus_files(
         "routed": routed,
         "corrupt_pdfs": corrupt_files,
         "name_conflicts": name_conflicts,
+        "sources_not_found": sources_not_found,
     }
+    if sources_not_found:
+        names = ", ".join(Path(s["file"]).name for s in sources_not_found[:5])
+        more = f" and {len(sources_not_found) - 5} more" if len(sources_not_found) > 5 else ""
+        result["warning"] = (
+            f"{len(sources_not_found)} source file(s) do not exist ({names}{more}), but a file with the target name "
+            "does, so nothing was moved. That is normal when a decision is sent again. Otherwise check "
+            "`source_filename` in `sources_not_found`: it may be misspelled."
+        )
+    return result

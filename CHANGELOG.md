@@ -4,6 +4,28 @@ All notable changes to `scholarflow-mcp` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Stage 1c triage** (`run_multi_agent_blinded_screening`):
+  - When a model writes a draft verdict before its final answer, the final one counts. Before, the draft did. A reply with two different verdicts, or one cut off while the model was still writing after its verdict, goes to human review (`verdict_changed_or_cut_off_within_reply`). A draft in a cut-off reply is not used.
+  - A confidence outside 0-1 is treated as missing and sent to human review. Before, 55 (meant as a percentage) counted as 1.0.
+  - A model reply of an unexpected shape costs that one record. Before, it stopped the run, and the finished records were lost.
+  - Records without `record_id` get an `AUTO-...` ID made from their DOI, or else from title, year, authors, venue and abstract. Before, they were numbered by position, so a rerun of a failed record was counted as a new one, and two articles called "Editorial" were counted as one.
+  - `combined`: a new report never takes the number of one that was moved away, an incomplete saved report is listed in `unreadable_reports` instead of stopping the run, and `confidence_review_thresholds` with a `warning` shows when batches used different values.
+- **Import and flow counts:**
+  - Titles in every script are compared in full, and accents no longer matter. Before, only a-z and 0-9 were compared: two Chinese papers that share "COVID-19" were merged, and real duplicates were missed.
+  - A duplicate with the same first author passes its DOI to the kept record that had none, so later imports recognise the paper by that DOI.
+  - A formula or text in the count column of the Flow sheet gives an error that names the cell, and nothing is saved. So does a fraction.
+- **Coding and reliability:**
+  - A study that Coder 1 has not rated yet is left out of kappa and listed in the new `unrated_by_coder1_codes`. Before, the blank counted as a disagreement.
+  - Excluded full texts without `record_id` are counted in `total_excluded_fulltext` and in the audit. Sending one again updates its row, found by DOI or else by title, year and authors.
+  - `configure_extraction_matrix` saves nothing when a study has no `study_code` or the workbook is open in Excel. Before, the new codes were already in `scholarflow.yaml`.
+- **Files and audit:**
+  - The audit accepts a reference as cited only when author and year stand in the same sentence, and accepts initials such as "WHO" or "BPS". Before, "bank" and "2020" anywhere in the text were enough for "World Bank (2020)". A citation of the "Asian Development Bank (2020)" does not count for it either.
+  - `target_filename` for a core study gets the study code in front when it is missing, so the audit can link the file to its study. Study codes may contain an underscore.
+  - A missing source file whose target exists is listed in `sources_not_found` with a `warning`, because its name may be misspelled.
+  - A year such as "n/a" no longer creates a folder, record IDs such as `R/1` and `R:1` no longer share a file name, and an empty manifest gets its header.
+  - `init_research_project` lists only the folders it created, reports empty lists that it did not use in `ignored_arguments`, and creates the folder of a custom file path.
+
 ### Changed
 - The install instructions use the PyPI package (`uvx scholarflow-mcp`) and say how to update or keep a version.
 
