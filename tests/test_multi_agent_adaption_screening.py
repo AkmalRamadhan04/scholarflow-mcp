@@ -5,6 +5,8 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 
 import httpx
@@ -333,7 +335,7 @@ def test_default_limits_leave_room_for_reasoning_models(monkeypatch: pytest.Monk
 
     core = inspect.signature(screening.run_multi_agent_blinded_screening).parameters
     tool = inspect.signature(server.run_multi_agent_blinded_screening).parameters
-    for name in ("max_tokens", "timeout_seconds"):
+    for name in ("max_tokens", "timeout_seconds", "max_rate_limit_wait_seconds"):
         assert tool[name].default == core[name].default
 
     _, captured = _screen_one(
@@ -376,3 +378,116 @@ def test_finished_answers_are_still_accepted(monkeypatch: pytest.MonkeyPatch, ch
     res, _ = _screen_one(monkeypatch, choice)
     assert res["results"][0]["provisional_decision"] == "INCLUDE"
     assert res["upstream_errors"] == []
+
+
+class FakeClock:
+    """Stands in for the `time` module: sleeping only moves the clock."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(round(seconds, 1))
+        self.now += seconds
+
+
+ACCEPTED = {"choices": [{"finish_reason": "stop", "message": {"content": VERDICT}}]}
+
+
+def _screen_with_quota(monkeypatch: pytest.MonkeyPatch, handler, records: int = 3, **kwargs):
+    clock = FakeClock()
+    monkeypatch.setattr(screening, "time", clock)
+    monkeypatch.setenv("ADAPTION_API_KEY", SENTINEL_ADAPTION_SECRET)
+    monkeypatch.setenv("ADAPTION_BASE_URL", "https://api.prod.adaptionlabs.ai/api/v1")
+    captured = install_mock_httpx(monkeypatch, lambda req: handler(req, clock))
+    raw = server.run_multi_agent_blinded_screening(
+        candidates=[{**SAMPLE_CANDIDATES[0], "record_id": f"Q{i}"} for i in range(records)],
+        research_questions=SAMPLE_RQS,
+        inclusion_criteria=SAMPLE_INCLUSION,
+        exclusion_codes=SAMPLE_TAXONOMY,
+        allow_external_api=True,
+        **kwargs,
+    )
+    return json.loads(raw), captured, clock
+
+
+def test_rate_limited_calls_wait_for_the_quota_and_lose_no_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Same behaviour as the live API: a fixed quota per minute, and Retry-After counts down to the refill."""
+    used: dict[int, int] = {}
+
+    def per_minute_quota(_req: httpx.Request, clock: FakeClock) -> httpx.Response:
+        window = int(clock.now // 60)
+        if used.get(window, 0) >= 3:
+            return httpx.Response(429, headers={"Retry-After": str(int((window + 1) * 60 - clock.now))})
+        used[window] = used.get(window, 0) + 1
+        return httpx.Response(200, json=ACCEPTED)
+
+    res, captured, clock = _screen_with_quota(monkeypatch, per_minute_quota, records=5)
+    assert res["summary"]["provisional_included_count"] == 5
+    assert res["upstream_errors"] == []
+    assert len(captured) == 10 + 3  # ten answers, and one refusal per used-up minute
+    assert clock.slept == [20.0, 60.0, 60.0]
+    assert res["summary"]["rate_limit_wait_seconds"] == 140.0
+
+
+def test_long_block_stops_waiting_and_sending(monkeypatch: pytest.MonkeyPatch) -> None:
+    res, captured, clock = _screen_with_quota(
+        monkeypatch, lambda _r, _c: httpx.Response(429, headers={"Retry-After": "3600"})
+    )
+    assert clock.slept == []
+    assert len(captured) == 1  # the provider asked for an hour of silence
+    assert res["summary"]["unresolved_error_count"] == 3
+    assert {e["reason"] for e in res["upstream_errors"]} == {"http_429"}
+    assert SENTINEL_ADAPTION_SECRET not in json.dumps(res)
+
+
+def test_wait_is_bounded_when_the_provider_keeps_refusing(monkeypatch: pytest.MonkeyPatch) -> None:
+    res, captured, clock = _screen_with_quota(monkeypatch, lambda _r, _c: httpx.Response(429), records=50)
+    assert clock.slept == [15.0, 30.0, 60.0, 60.0]  # once, not again for every record
+    assert len(captured) == 5
+    assert res["summary"]["unresolved_error_count"] == 50
+
+
+def test_zero_wait_disables_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    res, _, clock = _screen_with_quota(
+        monkeypatch,
+        lambda _r, _c: httpx.Response(429, headers={"Retry-After": "5"}),
+        records=1,
+        max_rate_limit_wait_seconds=0,
+    )
+    assert clock.slept == []
+    assert res["results"][0]["provisional_decision"] == "NEEDS_HUMAN_REVIEW"
+
+
+def test_gate_recovers_after_giving_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = FakeClock()
+    monkeypatch.setattr(screening, "time", clock)
+    replies = [httpx.Response(429, headers={"Retry-After": "300"}), httpx.Response(200)]
+    replies += [httpx.Response(429, headers={"Retry-After": "10"}), httpx.Response(200)]
+    gate = screening._RateLimitGate(max_wait_per_call=60.0)
+    with httpx.Client(transport=httpx.MockTransport(lambda _r: replies.pop(0))) as client:
+        assert gate.post(client, "https://api.example.org") is None
+        assert gate.post(client, "https://api.example.org") is None
+        assert len(replies) == 3  # the second call was not sent
+        clock.now += 300
+        assert gate.post(client, "https://api.example.org").status_code == 200
+        assert gate.post(client, "https://api.example.org").status_code == 200
+    assert clock.slept == [10.0]
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [("7", 7.0), ("1.5", 1.5), ("0", 1.0), ("-3", 1.0), ("", None), ("soon", None), ("nan", None), ("inf", None)],
+)
+def test_retry_after_header_values(header: str, expected: float | None) -> None:
+    assert screening._retry_after_seconds(httpx.Response(429, headers={"Retry-After": header})) == expected
+
+
+def test_retry_after_accepts_http_dates() -> None:
+    when = format_datetime(datetime.now(UTC) + timedelta(seconds=90), usegmt=True)
+    seconds = screening._retry_after_seconds(httpx.Response(429, headers={"Retry-After": when}))
+    assert seconds is not None and 80 < seconds <= 90

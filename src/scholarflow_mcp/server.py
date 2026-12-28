@@ -154,6 +154,7 @@ def run_multi_agent_blinded_screening(
     project_dir: str | None = None,
     timeout_seconds: float = screening.DEFAULT_TIMEOUT_SECONDS,
     max_tokens: int = screening.DEFAULT_MAX_TOKENS,
+    max_rate_limit_wait_seconds: float = screening.DEFAULT_MAX_RATE_LIMIT_WAIT_SECONDS,
 ) -> str:
     """Stage 1c (Opt-In Non-Deterministic AI Triage): Blinded multi-agent title/abstract triage over OpenAI-compatible HTTPS endpoints (default: Adaption SEA-LION v5 + DeepSeek V4.1 Flash + GLM-5.3 Flash) with explicit `allow_external_api=True` consent, `human_review_queue` for all exclusions, and AI-only agreement warning."""
     return _as_json(
@@ -172,6 +173,7 @@ def run_multi_agent_blinded_screening(
             project_dir=project_dir,
             timeout_seconds=timeout_seconds,
             max_tokens=max_tokens,
+            max_rate_limit_wait_seconds=max_rate_limit_wait_seconds,
         )
     )
 
